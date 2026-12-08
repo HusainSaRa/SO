@@ -163,7 +163,7 @@ export default function App() {
       <aside className="no-print hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
         <div className="flex h-16 items-center px-5 border-b border-slate-800 bg-slate-900">
           <span className="text-xl font-bold tracking-tight text-white whitespace-nowrap">
-            GulfSheet
+            SARA PLAZA
           </span>
         </div>
 
@@ -236,7 +236,7 @@ export default function App() {
           />
           <aside className="relative z-50 flex w-64 flex-col bg-white border-r border-slate-200">
             <div className="flex h-16 items-center justify-between px-5 border-b border-slate-800 bg-slate-900">
-              <span className="text-xl font-bold tracking-tight text-white">GulfSheet</span>
+              <span className="text-xl font-bold tracking-tight text-white">SARA PLAZA</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}

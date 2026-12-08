@@ -84,7 +84,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
       <header className="w-full border-b border-slate-800 bg-slate-900 px-4 sm:px-8 py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between">
-          <span className="text-xl font-bold tracking-tight text-white">GulfSheet</span>
+          <span className="text-xl font-bold tracking-tight text-white">SARA PLAZA</span>
           <button
             type="button"
             onClick={onOpenScriptModal}
