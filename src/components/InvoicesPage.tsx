@@ -1,14 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Globe, ImagePlus, Mail, Phone, Printer, QrCode, Search } from 'lucide-react';
+import { Globe, Mail, Phone, Printer, Search } from 'lucide-react';
 import { Country, OrderRow } from '../types';
 import {
   formatMoney,
-  getBrandLogo,
-  getBrandQr,
   getOmanInvoiceEdits,
   OmanInvoiceEdits,
-  saveBrandLogo,
-  saveBrandQr,
   saveInvoiceRecord,
   saveOmanInvoiceEdits,
   saveOrdersBatch,
@@ -72,15 +68,6 @@ function formatInvoiceCurrency(val: number, country: Country): string {
   return country === 'OMAN' ? `${formatted} OMR` : `${formatted} د.إ.`;
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   country,
   orders,
@@ -91,10 +78,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   const [activeKey, setActiveKey] = useState<string>('');
   const [savingPrint, setSavingPrint] = useState(false);
   const [saveNotice, setSaveNotice] = useState<{ ok: boolean; text: string } | null>(null);
-
-  // One-time Logo & QR upload state (auto-hides once uploaded)
-  const [logoUrl, setLogoUrl] = useState<string>(() => getBrandLogo());
-  const [qrUrl, setQrUrl] = useState<string>(() => getBrandQr());
   const [omanEdits, setOmanEdits] = useState<OmanInvoiceEdits>({
     nearAddress: '',
     shopCodes: {},
@@ -257,22 +240,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     }
   };
 
-  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const dataUrl = await readFileAsDataUrl(file);
-    saveBrandLogo(dataUrl);
-    setLogoUrl(dataUrl);
-  };
-
-  const handleUploadQr = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const dataUrl = await readFileAsDataUrl(file);
-    saveBrandQr(dataUrl);
-    setQrUrl(dataUrl);
-  };
-
   if (orders.length === 0) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
@@ -288,7 +255,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
 
   const minRows = 12;
   const fillerCount = activeInvoice ? Math.max(0, minRows - activeInvoice.items.length) : 0;
-  const showOneTimeUploads = country === 'OMAN' ? !logoUrl : !logoUrl || !qrUrl;
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -378,36 +344,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* One-time Logo & QR Code Uploads (automatically disappear once added) */}
-                {showOneTimeUploads && (
-                  <>
-                    {!logoUrl && (
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                        <ImagePlus className="h-3.5 w-3.5 text-blue-700" />
-                        <span>Add Logo</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleUploadLogo}
-                          className="hidden"
-                        />
-                      </label>
-                    )}
-                    {country === 'UAE' && !qrUrl && (
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                        <QrCode className="h-3.5 w-3.5 text-blue-700" />
-                        <span>Add QR Code</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleUploadQr}
-                          className="hidden"
-                        />
-                      </label>
-                    )}
-                  </>
-                )}
-
                 <button
                   type="button"
                   disabled={savingPrint}
@@ -424,7 +360,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
               {country === 'OMAN' ? (
                 <OmanInvoiceTemplate
                   invoice={activeInvoice}
-                  logoUrl={logoUrl}
                   edits={omanEdits}
                   onChangeEdits={handleOmanEditsChange}
                 />
@@ -437,36 +372,26 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                     <div className="h-3.5 bg-[#cbe5d4]" />
                     <div className="flex justify-center -mt-2">
                       <div className="w-[82px] min-h-[76px] rounded-b-full bg-white px-3 pt-2 pb-3 shadow-md flex flex-col items-center justify-center">
-                        {logoUrl ? (
-                          <img
-                            src={logoUrl}
-                            alt="Sara Online Store Logo"
-                            className="h-14 w-14 object-contain"
+                        <svg viewBox="0 0 64 56" className="h-11 w-12" aria-label="Sara Logo">
+                          <defs>
+                            <linearGradient id="saraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                              <stop offset="0%" stopColor="#16a34a" />
+                              <stop offset="55%" stopColor="#0284c7" />
+                              <stop offset="100%" stopColor="#1e3a8a" />
+                            </linearGradient>
+                          </defs>
+                          <path
+                            d="M42 10c-8-5-22-3-22 7 0 11 24 8 24 20 0 10-14 14-26 9"
+                            fill="none"
+                            stroke="url(#saraGrad)"
+                            strokeWidth="5.5"
+                            strokeLinecap="round"
                           />
-                        ) : (
-                          <>
-                            <svg viewBox="0 0 64 56" className="h-11 w-12" aria-label="Sara Logo">
-                              <defs>
-                                <linearGradient id="saraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                                  <stop offset="0%" stopColor="#16a34a" />
-                                  <stop offset="55%" stopColor="#0284c7" />
-                                  <stop offset="100%" stopColor="#1e3a8a" />
-                                </linearGradient>
-                              </defs>
-                              <path
-                                d="M42 10c-8-5-22-3-22 7 0 11 24 8 24 20 0 10-14 14-26 9"
-                                fill="none"
-                                stroke="url(#saraGrad)"
-                                strokeWidth="5.5"
-                                strokeLinecap="round"
-                              />
-                              <circle cx="42" cy="11" r="2.8" fill="#16a34a" />
-                            </svg>
-                            <span className="mt-0.5 text-[15px] font-semibold tracking-wide text-[#0284c7] italic leading-none">
-                              sara
-                            </span>
-                          </>
-                        )}
+                          <circle cx="42" cy="11" r="2.8" fill="#16a34a" />
+                        </svg>
+                        <span className="mt-0.5 text-[15px] font-semibold tracking-wide text-[#0284c7] italic leading-none">
+                          sara
+                        </span>
                       </div>
                     </div>
 
@@ -554,47 +479,39 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                         </div>
                       </div>
                       <div className="rounded bg-white p-1.5">
-                        {qrUrl ? (
-                          <img
-                            src={qrUrl}
-                            alt="Store QR Code"
-                            className="h-[74px] w-[74px] object-contain"
-                          />
-                        ) : (
-                          <svg viewBox="0 0 60 60" className="h-[74px] w-[74px]" aria-label="Sara Arabia QR">
-                            <rect width="60" height="60" fill="#ffffff" />
-                            <rect x="3" y="3" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
-                            <rect x="7" y="7" width="6" height="6" fill="#0d9488" />
-                            <rect x="43" y="3" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
-                            <rect x="47" y="7" width="6" height="6" fill="#0d9488" />
-                            <rect x="3" y="43" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
-                            <rect x="7" y="47" width="6" height="6" fill="#0d9488" />
-                            <g fill="#0284c7" opacity="0.85">
-                              <rect x="21" y="5" width="3" height="3" />
-                              <rect x="27" y="5" width="3" height="3" />
-                              <rect x="33" y="8" width="3" height="3" />
-                              <rect x="21" y="11" width="6" height="3" />
-                              <rect x="30" y="14" width="6" height="3" />
-                              <rect x="5" y="21" width="3" height="6" />
-                              <rect x="11" y="24" width="6" height="3" />
-                              <rect x="45" y="21" width="3" height="6" />
-                              <rect x="51" y="24" width="6" height="3" />
-                              <rect x="5" y="33" width="6" height="3" />
-                              <rect x="14" y="33" width="3" height="6" />
-                              <rect x="45" y="33" width="6" height="3" />
-                              <rect x="54" y="36" width="3" height="6" />
-                              <rect x="21" y="45" width="3" height="6" />
-                              <rect x="27" y="48" width="6" height="3" />
-                              <rect x="36" y="45" width="3" height="6" />
-                              <rect x="45" y="45" width="6" height="3" />
-                              <rect x="51" y="51" width="6" height="6" />
-                              <rect x="24" y="54" width="9" height="3" />
-                            </g>
-                            <rect x="22" y="22" width="16" height="16" rx="4" fill="#ffffff" stroke="#0d9488" strokeWidth="2" />
-                            <circle cx="30" cy="30" r="3.5" fill="none" stroke="#0d9488" strokeWidth="1.8" />
-                            <circle cx="34" cy="26" r="1" fill="#0d9488" />
-                          </svg>
-                        )}
+                        <svg viewBox="0 0 60 60" className="h-[74px] w-[74px]" aria-label="Sara Arabia QR">
+                          <rect width="60" height="60" fill="#ffffff" />
+                          <rect x="3" y="3" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
+                          <rect x="7" y="7" width="6" height="6" fill="#0d9488" />
+                          <rect x="43" y="3" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
+                          <rect x="47" y="7" width="6" height="6" fill="#0d9488" />
+                          <rect x="3" y="43" width="14" height="14" fill="none" stroke="#0d9488" strokeWidth="3" />
+                          <rect x="7" y="47" width="6" height="6" fill="#0d9488" />
+                          <g fill="#0284c7" opacity="0.85">
+                            <rect x="21" y="5" width="3" height="3" />
+                            <rect x="27" y="5" width="3" height="3" />
+                            <rect x="33" y="8" width="3" height="3" />
+                            <rect x="21" y="11" width="6" height="3" />
+                            <rect x="30" y="14" width="6" height="3" />
+                            <rect x="5" y="21" width="3" height="6" />
+                            <rect x="11" y="24" width="6" height="3" />
+                            <rect x="45" y="21" width="3" height="6" />
+                            <rect x="51" y="24" width="6" height="3" />
+                            <rect x="5" y="33" width="6" height="3" />
+                            <rect x="14" y="33" width="3" height="6" />
+                            <rect x="45" y="33" width="6" height="3" />
+                            <rect x="54" y="36" width="3" height="6" />
+                            <rect x="21" y="45" width="3" height="6" />
+                            <rect x="27" y="48" width="6" height="3" />
+                            <rect x="36" y="45" width="3" height="6" />
+                            <rect x="45" y="45" width="6" height="3" />
+                            <rect x="51" y="51" width="6" height="6" />
+                            <rect x="24" y="54" width="9" height="3" />
+                          </g>
+                          <rect x="22" y="22" width="16" height="16" rx="4" fill="#ffffff" stroke="#0d9488" strokeWidth="2" />
+                          <circle cx="30" cy="30" r="3.5" fill="none" stroke="#0d9488" strokeWidth="1.8" />
+                          <circle cx="34" cy="26" r="1" fill="#0d9488" />
+                        </svg>
                       </div>
                     </div>
                   </div>
