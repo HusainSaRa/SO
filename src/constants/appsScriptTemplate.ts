@@ -1,0 +1,876 @@
+export const GOOGLE_APPS_SCRIPT_CODE = `/**
+ * GulfSheet Order & Invoice Ledger — Google Apps Script Backend
+ * Maintains Credentials, UAE & OMAN Customers, and UAE & OMAN Data in Google Sheets.
+ *
+ * SETUP:
+ * 1. Open a Google Sheet -> Extensions -> Apps Script
+ * 2. Paste this entire code into Code.gs and Save
+ * 3. Click Deploy -> New deployment -> Type: Web app
+ * 4. Execute as: Me | Who has access: Anyone
+ * 5. Copy the Web App URL and paste it in the app's Google Script Settings
+ */
+
+const SHEET_CREDENTIALS = 'Credentials';
+const SHEET_UAE_CUSTOMERS = 'UAE_Customers';
+const SHEET_OMAN_CUSTOMERS = 'OMAN_Customers';
+const SHEET_UAE_DATA = 'UAE_Data';
+const SHEET_OMAN_DATA = 'OMAN_Data';
+const SHEET_UAE_INVOICES = 'UAE_Invoices';
+const SHEET_OMAN_INVOICES = 'OMAN_Invoices';
+const SHEET_REPORT_CUSTOMER = 'Report_Customer_Wise';
+const SHEET_REPORT_YEAR = 'Report_Year_Wise';
+const SHEET_REPORT_COUNTRY = 'Report_Country_Wise';
+const SHEET_REPORT_HDPOS = 'Report_HDPOS_Invoice_Wise';
+const SHEET_REPORT_YEAR_CMP = 'Report_Year_Comparison';
+const SHEET_REPORT_SOURCE = 'Report_Source';
+const SHEET_REPORT_CUST_TYPE = 'Report_Customer_Type';
+const SHEET_REPORT_SHIP_TYPE = 'Report_Shipping_Type';
+
+const CREDENTIAL_HEADERS = [
+  'S.NO',
+  'USER NAME',
+  'COUNTRY',
+  'PASSWORD',
+  'STATUS',
+];
+
+const CUSTOMER_HEADERS = [
+  'MOBILE NUMBER',
+  'CUSTOMER NAME',
+  'CUSTOMER ADDRESS',
+  'CUSTOMER COUNTRY',
+  'CUSTOMER EMAIL ID',
+  'CUSTOMER TYPE',
+  'SOURCE',
+];
+
+const DATA_HEADERS = [
+  'MOBILE NUMBER',
+  'ORDER ID',
+  'S.NO',
+  'MODEL NUMBER',
+  'SIZE',
+  'HDPOS SIZE',
+  'COLOUR',
+  'QTY',
+  'PRICE',
+  'DISCOUNT',
+  'AFTER DISCOUNT PRICE',
+  'CUSTOMER NAME',
+  'CUSTOMER ADDRESS',
+  'CUSTOMER COUNTRY',
+  'CUSTOMER EMAIL ID',
+  'DATE OF INVOICE',
+  'HDPOS INVOICE NUMBER',
+  'SALES EXECUTIVE',
+  'HDPOS SALE STATUS',
+  'SOURCE',
+  'CUSTOMER TYPE',
+  'SHIPPING TYPE',
+  'SHIPPING CHARGES',
+  'PAYMENT MODE',
+  'DELIVERY BY',
+];
+
+const INVOICE_HEADERS = [
+  'INVOICE NO',
+  'ORDER ID',
+  'DATE OF INVOICE',
+  'MOBILE NUMBER',
+  'CUSTOMER NAME',
+  'CUSTOMER ADDRESS',
+  'CUSTOMER COUNTRY',
+  'CUSTOMER EMAIL ID',
+  'SALES EXECUTIVE',
+  'PAYMENT MODE',
+  'DELIVERY FROM',
+  'TOTAL QTY',
+  'SUBTOTAL (BEFORE DISC)',
+  'DISCOUNT',
+  'TAXABLE VALUE',
+  'VAT (5%)',
+  'SHIPPING TYPE',
+  'SHIPPING CHARGES',
+  'GRAND TOTAL',
+  'STATUS',
+  'SAVED AT',
+];
+
+const REPORT_CUSTOMER_HEADERS = ['REGION', 'CUSTOMER NAME', 'MONTH', 'YEAR', 'TOTAL QTY SOLD', 'TOTAL AMOUNT', 'ASP', 'TOTAL INVOICE COUNT'];
+const REPORT_YEAR_HEADERS = ['REGION', 'YEAR', 'MONTH', 'TOTAL INVOICE', 'TOTAL QTY SOLD', 'TOTAL AMOUNT BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AMOUNT AFTER SHIPPING', 'ASP', 'CONTRIBUTION RATIO'];
+const REPORT_COUNTRY_HEADERS = ['REGION', 'COUNTRY', 'TOTAL INVOICE', 'TOTAL QTY SOLD', 'TOTAL AMOUNT', 'ASP', 'CONTRIBUTION %'];
+const REPORT_HDPOS_HEADERS = ['REGION', 'HDPOS INVOICE', 'MONTH', 'YEAR', 'CUSTOMER NAME', 'TOTAL QTY SOLD', 'TOTAL AMOUNT', 'ASP'];
+const REPORT_YEAR_CMP_HEADERS = ['REGION', 'MONTH', 'YEAR', 'QTY SOLD', 'SALES AMOUNT'];
+const REPORT_SOURCE_HEADERS = ['REGION', 'SOURCE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL AMOUNT', 'AVERAGE PER INVOICE', 'AVERAGE PER PIECE PRICE', 'AVERAGE QTY PER INVOICE'];
+const REPORT_CUST_TYPE_HEADERS = ['REGION', 'CUSTOMER TYPE', 'CUSTOMER COUNT', 'ORDERS COUNT', 'TOTAL SOLD QTY', 'TOTAL AMOUNT', 'ASP', 'CUSTOMER SHARES %'];
+const REPORT_SHIP_TYPE_HEADERS = ['REGION', 'SHIPPING TYPE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AFTER SHIPPING'];
+
+function ensureSheets_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  initSheet_(ss, SHEET_CREDENTIALS, CREDENTIAL_HEADERS);
+  initSheet_(ss, SHEET_UAE_CUSTOMERS, CUSTOMER_HEADERS);
+  initSheet_(ss, SHEET_OMAN_CUSTOMERS, CUSTOMER_HEADERS);
+  initSheet_(ss, SHEET_UAE_DATA, DATA_HEADERS);
+  initSheet_(ss, SHEET_OMAN_DATA, DATA_HEADERS);
+  initSheet_(ss, SHEET_UAE_INVOICES, INVOICE_HEADERS);
+  initSheet_(ss, SHEET_OMAN_INVOICES, INVOICE_HEADERS);
+  initSheet_(ss, SHEET_REPORT_CUSTOMER, REPORT_CUSTOMER_HEADERS);
+  initSheet_(ss, SHEET_REPORT_YEAR, REPORT_YEAR_HEADERS);
+  initSheet_(ss, SHEET_REPORT_COUNTRY, REPORT_COUNTRY_HEADERS);
+  initSheet_(ss, SHEET_REPORT_HDPOS, REPORT_HDPOS_HEADERS);
+  initSheet_(ss, SHEET_REPORT_YEAR_CMP, REPORT_YEAR_CMP_HEADERS);
+  initSheet_(ss, SHEET_REPORT_SOURCE, REPORT_SOURCE_HEADERS);
+  initSheet_(ss, SHEET_REPORT_CUST_TYPE, REPORT_CUST_TYPE_HEADERS);
+  initSheet_(ss, SHEET_REPORT_SHIP_TYPE, REPORT_SHIP_TYPE_HEADERS);
+  return ss;
+}
+
+function initSheet_(ss, name, headers) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    const headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setFontWeight('bold');
+    headerRange.setBackground('#0F172A');
+    headerRange.setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getDataSheetName_(country) {
+  return String(country).toUpperCase() === 'OMAN' ? SHEET_OMAN_DATA : SHEET_UAE_DATA;
+}
+
+function getCustomerSheetName_(country) {
+  return String(country).toUpperCase() === 'OMAN' ? SHEET_OMAN_CUSTOMERS : SHEET_UAE_CUSTOMERS;
+}
+
+function getInvoiceSheetName_(country) {
+  return String(country).toUpperCase() === 'OMAN' ? SHEET_OMAN_INVOICES : SHEET_UAE_INVOICES;
+}
+
+function normalizePhone_(phone) {
+  return String(phone || '').replace(/\\s+/g, '').trim();
+}
+
+function jsonResponse_(payload) {
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  try {
+    const ss = ensureSheets_();
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'ping';
+
+    if (action === 'ping') {
+      return jsonResponse_({
+        ok: true,
+        spreadsheetName: ss.getName(),
+        sheets: [SHEET_CREDENTIALS, SHEET_UAE_CUSTOMERS, SHEET_OMAN_CUSTOMERS, SHEET_UAE_DATA, SHEET_OMAN_DATA],
+      });
+    }
+
+    if (action === 'getCredentials') {
+      return jsonResponse_({ ok: true, data: readCredentials_(ss) });
+    }
+
+    if (action === 'getOrders') {
+      const country = e.parameter.country || 'UAE';
+      return jsonResponse_({ ok: true, data: readOrders_(ss, country) });
+    }
+
+    if (action === 'getCustomers') {
+      const country = e.parameter.country || 'UAE';
+      return jsonResponse_({ ok: true, data: readCustomers_(ss, country) });
+    }
+
+    return jsonResponse_({ ok: false, error: 'Unknown GET action: ' + action });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: err.message });
+  }
+}
+
+function doPost(e) {
+  try {
+    const ss = ensureSheets_();
+    const body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
+    const action = body.action || '';
+
+    switch (action) {
+      case 'ping':
+        return jsonResponse_({ ok: true, spreadsheetName: ss.getName() });
+
+      case 'getCredentials':
+        return jsonResponse_({ ok: true, data: readCredentials_(ss) });
+
+      case 'saveCredential':
+        return jsonResponse_({ ok: true, data: saveCredential_(ss, body.payload) });
+
+      case 'deleteCredential':
+        return jsonResponse_({ ok: true, data: deleteCredential_(ss, body.payload) });
+
+      case 'login':
+        return jsonResponse_(verifyLogin_(ss, body.payload));
+
+      case 'getOrders':
+        return jsonResponse_({ ok: true, data: readOrders_(ss, body.country) });
+
+      case 'getCustomers':
+        return jsonResponse_({ ok: true, data: readCustomers_(ss, body.country) });
+
+      case 'lookupCustomer':
+        return jsonResponse_({ ok: true, data: lookupCustomer_(ss, body.country, body.mobileNumber) });
+
+      case 'saveCustomer':
+        return jsonResponse_({ ok: true, data: saveCustomer_(ss, body.country, body.payload) });
+
+      case 'saveOrder': {
+        const data = saveOrder_(ss, body.country, body.payload);
+        rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      case 'saveOrdersBatch': {
+        const data = saveOrdersBatch_(ss, body.country, body.payload);
+        rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      case 'deleteOrder': {
+        const data = deleteOrder_(ss, body.country, body.payload);
+        rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      case 'saveInvoice': {
+        const data = saveInvoice_(ss, body.country, body.payload);
+        rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      case 'syncAll': {
+        const data = syncAll_(ss, body.payload);
+        rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      case 'syncReports': {
+        const data = rebuildAllReports_(ss);
+        return jsonResponse_({ ok: true, data: data });
+      }
+
+      default:
+        return jsonResponse_({ ok: false, error: 'Unknown POST action: ' + action });
+    }
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: err.message });
+  }
+}
+
+function readCredentials_(ss) {
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  return rows.slice(1).filter(r => r[1] !== '').map((r, idx) => ({
+    id: 'cred_' + (r[0] || idx + 1) + '_' + String(r[1]),
+    sNo: Number(r[0]) || idx + 1,
+    userName: String(r[1] || ''),
+    country: String(r[2] || 'UAE').toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE',
+    password: String(r[3] || ''),
+    status: String(r[4] || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+  }));
+}
+
+function saveCredential_(ss, cred) {
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const rows = sheet.getDataRange().getValues();
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (Number(rows[i][0]) === Number(cred.sNo)) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const nextSNo = cred.sNo || (rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[0]) || 0)) + 1 : 1);
+  const rowValues = [
+    nextSNo,
+    String(cred.userName || '').trim(),
+    String(cred.country || 'UAE').toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE',
+    String(cred.password || ''),
+    cred.status === 'Inactive' ? 'Inactive' : 'Active',
+  ];
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, CREDENTIAL_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+
+  return readCredentials_(ss);
+}
+
+function deleteCredential_(ss, payload) {
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (Number(rows[i][0]) === Number(payload.sNo) && String(rows[i][1]) === String(payload.userName)) {
+      sheet.deleteRow(i + 1);
+      break;
+    }
+  }
+  return readCredentials_(ss);
+}
+
+function verifyLogin_(ss, payload) {
+  const creds = readCredentials_(ss);
+  const match = creds.find(c =>
+    c.userName.toLowerCase() === String(payload.userName || '').trim().toLowerCase() &&
+    c.password === String(payload.password || '') &&
+    c.country === String(payload.country || '').toUpperCase()
+  );
+  if (!match) {
+    return { ok: false, error: 'Invalid username, password, or country selection.' };
+  }
+  if (match.status !== 'Active') {
+    return { ok: false, error: 'This user account is Inactive. Contact administrator.' };
+  }
+  return { ok: true, user: { userName: match.userName, country: match.country } };
+}
+
+function readCustomers_(ss, country) {
+  const sheet = ss.getSheetByName(getCustomerSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  const cleanCountry = String(country).toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE';
+  return rows.slice(1).filter(r => r[0] !== '').map(r => ({
+    mobileNumber: String(r[0] || ''),
+    customerName: String(r[1] || ''),
+    customerAddress: String(r[2] || ''),
+    customerCountry: String(r[3] || cleanCountry),
+    customerEmailId: String(r[4] || ''),
+    customerType: String(r[5] || ''),
+    source: String(r[6] || ''),
+    sheetCountry: cleanCountry,
+  }));
+}
+
+function lookupCustomer_(ss, country, mobileNumber) {
+  const target = normalizePhone_(mobileNumber);
+  if (!target) return null;
+  const customers = readCustomers_(ss, country);
+  return customers.find(c => normalizePhone_(c.mobileNumber) === target) || null;
+}
+
+function saveCustomer_(ss, country, cust) {
+  const sheet = ss.getSheetByName(getCustomerSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  const target = normalizePhone_(cust.mobileNumber);
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (normalizePhone_(rows[i][0]) === target) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const rowValues = [
+    String(cust.mobileNumber || '').trim(),
+    String(cust.customerName || '').trim(),
+    String(cust.customerAddress || '').trim(),
+    String(cust.customerCountry || country).trim(),
+    String(cust.customerEmailId || '').trim(),
+    String(cust.customerType || '').trim(),
+    String(cust.source || '').trim(),
+  ];
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, CUSTOMER_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+  return cust;
+}
+
+function readOrders_(ss, country) {
+  const sheet = ss.getSheetByName(getDataSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  const cleanCountry = String(country).toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE';
+  return rows.slice(1).filter(r => r[0] !== '' || r[1] !== '').map((r, idx) => ({
+    id: cleanCountry + '_' + (r[2] || idx + 1) + '_' + String(r[1] || idx),
+    sheetCountry: cleanCountry,
+    mobileNumber: String(r[0] || ''),
+    orderId: String(r[1] || ''),
+    sNo: Number(r[2]) || idx + 1,
+    modelNumber: String(r[3] || ''),
+    size: String(r[4] || ''),
+    hdposSize: String(r[5] || ''),
+    colour: String(r[6] || ''),
+    qty: Number(r[7]) || 0,
+    price: Number(r[8]) || 0,
+    discount: Number(r[9]) || 0,
+    afterDiscountPrice: Number(r[10]) || 0,
+    customerName: String(r[11] || ''),
+    customerAddress: String(r[12] || ''),
+    customerCountry: String(r[13] || cleanCountry),
+    customerEmailId: String(r[14] || ''),
+    dateOfInvoice: formatDateValue_(r[15]),
+    hdposInvoiceNumber: String(r[16] || ''),
+    salesExecutive: String(r[17] || ''),
+    hdposSaleStatus: String(r[18] || ''),
+    source: String(r[19] || ''),
+    customerType: String(r[20] || ''),
+    shippingType: String(r[21] || ''),
+    shippingCharges: Number(r[22]) || 0,
+    paymentMode: String(r[23] || ''),
+    deliveryBy: String(r[24] || ''),
+  }));
+}
+
+function formatDateValue_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return String(val);
+}
+
+function saveOrder_(ss, country, order) {
+  const sheet = ss.getSheetByName(getDataSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (Number(rows[i][2]) === Number(order.sNo) && String(rows[i][1]) === String(order.orderId)) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const nextSNo = order.sNo || (rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[2]) || 0)) + 1 : 1);
+  const rowValues = [
+    String(order.mobileNumber || '').trim(),
+    String(order.orderId || '').trim(),
+    nextSNo,
+    String(order.modelNumber || '').trim(),
+    String(order.size || '').trim(),
+    String(order.hdposSize || '').trim(),
+    String(order.colour || '').trim(),
+    Number(order.qty) || 0,
+    Number(order.price) || 0,
+    Number(order.discount) || 0,
+    Number(order.afterDiscountPrice) || 0,
+    String(order.customerName || '').trim(),
+    String(order.customerAddress || '').trim(),
+    String(order.customerCountry || country).trim(),
+    String(order.customerEmailId || '').trim(),
+    String(order.dateOfInvoice || '').trim(),
+    String(order.hdposInvoiceNumber || '').trim(),
+    String(order.salesExecutive || '').trim(),
+    String(order.hdposSaleStatus || '').trim(),
+    String(order.source || '').trim(),
+    String(order.customerType || '').trim(),
+    String(order.shippingType || '').trim(),
+    Number(order.shippingCharges) || 0,
+    String(order.paymentMode || '').trim(),
+    String(order.deliveryBy || '').trim(),
+  ];
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, DATA_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+
+  return readOrders_(ss, country);
+}
+
+function deleteOrder_(ss, country, payload) {
+  const sheet = ss.getSheetByName(getDataSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (Number(rows[i][2]) === Number(payload.sNo) && String(rows[i][1]) === String(payload.orderId)) {
+      sheet.deleteRow(i + 1);
+      break;
+    }
+  }
+  return readOrders_(ss, country);
+}
+
+function saveOrdersBatch_(ss, country, ordersList) {
+  const list = Array.isArray(ordersList) ? ordersList : [];
+  for (let i = 0; i < list.length; i++) {
+    saveOrder_(ss, country, list[i]);
+  }
+  const orders = readOrders_(ss, country);
+  orders.sort((a, b) => Number(a.sNo) - Number(b.sNo));
+  return orders;
+}
+
+function syncAll_(ss, payload) {
+  const creds = Array.isArray(payload.credentials) ? payload.credentials : [];
+  const customers = Array.isArray(payload.customers) ? payload.customers : [];
+  const orders = Array.isArray(payload.orders) ? payload.orders : [];
+
+  for (let i = 0; i < creds.length; i++) {
+    saveCredential_(ss, creds[i]);
+  }
+  for (let i = 0; i < customers.length; i++) {
+    saveCustomer_(ss, customers[i].sheetCountry || 'UAE', customers[i]);
+  }
+  for (let i = 0; i < orders.length; i++) {
+    saveOrder_(ss, orders[i].sheetCountry || 'UAE', orders[i]);
+  }
+  return { synced: true };
+}
+
+function saveInvoice_(ss, country, inv) {
+  const sheet = ss.getSheetByName(getInvoiceSheetName_(country));
+  const rows = sheet.getDataRange().getValues();
+  const targetInvNo = String(inv.invoiceNumber || '').trim();
+  const targetOrderId = String(inv.orderId || '').trim();
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === targetInvNo && String(rows[i][1]).trim() === targetOrderId) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const rowValues = [
+    targetInvNo,
+    targetOrderId,
+    String(inv.dateOfInvoice || ''),
+    String(inv.mobileNumber || ''),
+    String(inv.customerName || ''),
+    String(inv.customerAddress || ''),
+    String(inv.customerCountry || country),
+    String(inv.customerEmailId || ''),
+    String(inv.salesExecutive || ''),
+    String(inv.paymentMode || ''),
+    String(inv.deliveryFrom || country),
+    Number(inv.totalQty) || 0,
+    Number(inv.grossBeforeDiscount) || 0,
+    Number(inv.discountTotal) || 0,
+    Number(inv.taxableTotal) || 0,
+    Number(inv.vatTotal) || 0,
+    String(inv.shippingType || ''),
+    Number(inv.shippingCharges) || 0,
+    Number(inv.grandTotal) || 0,
+    String(inv.hdposSaleStatus || 'Invoiced'),
+    Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss'),
+  ];
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, INVOICE_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+  return { saved: true, sheetName: getInvoiceSheetName_(country), invoiceNumber: targetInvNo };
+}
+
+function roundMetric_(val, decimals) {
+  const factor = Math.pow(10, decimals || 2);
+  return Math.round((Number(val) || 0) * factor) / factor;
+}
+
+function extractMonthYear_(dateStr) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const clean = String(dateStr || '').trim();
+  if (!clean) return { month: 'Unspecified', monthNum: 99, year: 'Unspecified' };
+  const m = clean.match(/^(\\d{4})-(\\d{1,2})/);
+  if (m) {
+    const idx = Number(m[2]) - 1;
+    if (idx >= 0 && idx < 12) {
+      return { month: months[idx], monthNum: idx + 1, year: m[1] };
+    }
+    return { month: 'Unspecified', monthNum: 99, year: m[1] };
+  }
+  const d = new Date(clean);
+  if (!isNaN(d.getTime())) {
+    const idx = d.getMonth();
+    return { month: months[idx], monthNum: idx + 1, year: String(d.getFullYear()) };
+  }
+  return { month: 'Unspecified', monthNum: 99, year: 'Unspecified' };
+}
+
+function aggregateUniqueOrdersForRegion_(orders, region) {
+  const map = {};
+  const decimals = region === 'OMAN' ? 3 : 2;
+
+  for (let i = 0; i < orders.length; i++) {
+    const row = orders[i];
+    const rawOrderId = String(row.orderId || '').trim();
+    const orderKey = rawOrderId ? rawOrderId.toUpperCase() : String(row.id);
+    const qty = Number(row.qty) || 0;
+    const beforeShip = Number(row.afterDiscountPrice) || 0;
+    const ship = Number(row.shippingCharges) || 0;
+    const my = extractMonthYear_(row.dateOfInvoice);
+
+    if (!map[orderKey]) {
+      map[orderKey] = {
+        orderKey: orderKey,
+        orderId: rawOrderId || row.id,
+        hdposInvoice: String(row.hdposInvoiceNumber || '').trim() || rawOrderId || row.id,
+        dateOfInvoice: row.dateOfInvoice || '',
+        month: my.month,
+        monthNum: my.monthNum,
+        year: my.year,
+        customerName: String(row.customerName || '').trim() || 'Unspecified',
+        mobileNumber: String(row.mobileNumber || '').trim(),
+        customerCountry: String(row.customerCountry || '').trim() || region,
+        source: String(row.source || '').trim() || 'Unspecified',
+        customerType: String(row.customerType || '').trim() || 'Unspecified',
+        shippingType: String(row.shippingType || '').trim() || 'Unspecified',
+        qty: qty,
+        beforeShipping: beforeShip,
+        shippingCharges: ship,
+        afterShipping: beforeShip + ship,
+        decimals: decimals,
+      };
+    } else {
+      const ex = map[orderKey];
+      ex.qty += qty;
+      ex.beforeShipping += beforeShip;
+      ex.shippingCharges += ship;
+      ex.afterShipping += beforeShip + ship;
+      if (ex.customerName === 'Unspecified' && row.customerName) ex.customerName = String(row.customerName).trim();
+      if (!ex.mobileNumber && row.mobileNumber) ex.mobileNumber = String(row.mobileNumber).trim();
+      if (!ex.dateOfInvoice && row.dateOfInvoice) {
+        ex.dateOfInvoice = row.dateOfInvoice;
+        ex.month = my.month;
+        ex.monthNum = my.monthNum;
+        ex.year = my.year;
+      }
+      if (row.hdposInvoiceNumber && ex.hdposInvoice === ex.orderId) ex.hdposInvoice = String(row.hdposInvoiceNumber).trim();
+      if (ex.source === 'Unspecified' && row.source) ex.source = String(row.source).trim();
+      if (ex.customerType === 'Unspecified' && row.customerType) ex.customerType = String(row.customerType).trim();
+      if (ex.shippingType === 'Unspecified' && row.shippingType) ex.shippingType = String(row.shippingType).trim();
+      if (ex.customerCountry === region && row.customerCountry) ex.customerCountry = String(row.customerCountry).trim();
+    }
+  }
+
+  return Object.keys(map).map(function(k) { return map[k]; });
+}
+
+function buildRegionReportRows_(orders, region) {
+  const uniqueOrders = aggregateUniqueOrdersForRegion_(orders, region);
+  const dec = region === 'OMAN' ? 3 : 2;
+
+  // 1. Customer Wise
+  const custMap = {};
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    const k = o.customerName + '__' + o.month + '__' + o.year;
+    if (!custMap[k]) {
+      custMap[k] = { customerName: o.customerName, month: o.month, year: o.year, qty: 0, amt: 0, count: 0 };
+    }
+    custMap[k].qty += o.qty;
+    custMap[k].amt += o.beforeShipping;
+    custMap[k].count += 1;
+  }
+  const customerRows = Object.keys(custMap).map(function(k) {
+    const r = custMap[k];
+    const asp = r.qty > 0 ? r.amt / r.qty : 0;
+    return [region, r.customerName, r.month, r.year, r.qty, roundMetric_(r.amt, dec), roundMetric_(asp, dec), r.count];
+  });
+
+  // 2. Year Wise & 5. Year Comparison
+  const yearMap = {};
+  let totalAfterShipAll = 0;
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    totalAfterShipAll += o.afterShipping;
+    const k = o.year + '__' + o.monthNum;
+    if (!yearMap[k]) {
+      yearMap[k] = { year: o.year, month: o.month, monthNum: o.monthNum, inv: 0, qty: 0, before: 0, ship: 0, after: 0 };
+    }
+    yearMap[k].inv += 1;
+    yearMap[k].qty += o.qty;
+    yearMap[k].before += o.beforeShipping;
+    yearMap[k].ship += o.shippingCharges;
+    yearMap[k].after += o.afterShipping;
+  }
+  const yearList = Object.keys(yearMap).map(function(k) { return yearMap[k]; }).sort(function(a, b) {
+    if (a.year !== b.year) return String(a.year).localeCompare(String(b.year));
+    return a.monthNum - b.monthNum;
+  });
+  const yearRows = yearList.map(function(r) {
+    const asp = r.qty > 0 ? r.before / r.qty : 0;
+    const ratio = totalAfterShipAll > 0 ? (r.after / totalAfterShipAll) * 100 : 0;
+    return [region, r.year, r.month, r.inv, r.qty, roundMetric_(r.before, dec), roundMetric_(r.ship, dec), roundMetric_(r.after, dec), roundMetric_(asp, dec), roundMetric_(ratio, 2) + '%'];
+  });
+  const yearCmpRows = yearList.map(function(r) {
+    return [region, r.month, r.year, r.qty, roundMetric_(r.before, dec)];
+  });
+
+  // 3. Country Wise
+  const countryMap = {};
+  let totalAmtAll = 0;
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    totalAmtAll += o.beforeShipping;
+    const k = o.customerCountry || region;
+    if (!countryMap[k]) {
+      countryMap[k] = { country: k, inv: 0, qty: 0, amt: 0 };
+    }
+    countryMap[k].inv += 1;
+    countryMap[k].qty += o.qty;
+    countryMap[k].amt += o.beforeShipping;
+  }
+  const countryRows = Object.keys(countryMap).map(function(k) {
+    const r = countryMap[k];
+    const asp = r.qty > 0 ? r.amt / r.qty : 0;
+    const pct = totalAmtAll > 0 ? (r.amt / totalAmtAll) * 100 : 0;
+    return [region, r.country, r.inv, r.qty, roundMetric_(r.amt, dec), roundMetric_(asp, dec), roundMetric_(pct, 2) + '%'];
+  });
+
+  // 4. HDPOS Invoice Wise
+  const hdposMap = {};
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    const k = o.hdposInvoice + '__' + o.orderKey;
+    if (!hdposMap[k]) {
+      hdposMap[k] = { inv: o.hdposInvoice, month: o.month, year: o.year, cust: o.customerName, qty: 0, amt: 0 };
+    }
+    hdposMap[k].qty += o.qty;
+    hdposMap[k].amt += o.beforeShipping;
+  }
+  const hdposRows = Object.keys(hdposMap).map(function(k) {
+    const r = hdposMap[k];
+    const asp = r.qty > 0 ? r.amt / r.qty : 0;
+    return [region, r.inv, r.month, r.year, r.cust, r.qty, roundMetric_(r.amt, dec), roundMetric_(asp, dec)];
+  });
+
+  // 6. Source Report
+  const srcMap = {};
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    const k = o.source || 'Unspecified';
+    if (!srcMap[k]) {
+      srcMap[k] = { source: k, inv: 0, qty: 0, amt: 0 };
+    }
+    srcMap[k].inv += 1;
+    srcMap[k].qty += o.qty;
+    srcMap[k].amt += o.beforeShipping;
+  }
+  const sourceRows = Object.keys(srcMap).map(function(k) {
+    const r = srcMap[k];
+    const avgInv = r.inv > 0 ? r.amt / r.inv : 0;
+    const avgPiece = r.qty > 0 ? r.amt / r.qty : 0;
+    const avgQty = r.inv > 0 ? r.qty / r.inv : 0;
+    return [region, r.source, r.inv, r.qty, roundMetric_(r.amt, dec), roundMetric_(avgInv, dec), roundMetric_(avgPiece, dec), roundMetric_(avgQty, 2)];
+  });
+
+  // 7. Customer Type
+  const cTypeMap = {};
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    const k = o.customerType || 'Unspecified';
+    if (!cTypeMap[k]) {
+      cTypeMap[k] = { type: k, customers: {}, orders: 0, qty: 0, amt: 0 };
+    }
+    const custId = String(o.mobileNumber || o.customerName || o.orderId).replace(/\\s+/g, '').toLowerCase();
+    cTypeMap[k].customers[custId] = true;
+    cTypeMap[k].orders += 1;
+    cTypeMap[k].qty += o.qty;
+    cTypeMap[k].amt += o.beforeShipping;
+  }
+  let totalUniqueCustomers = 0;
+  Object.keys(cTypeMap).forEach(function(k) {
+    totalUniqueCustomers += Object.keys(cTypeMap[k].customers).length;
+  });
+  const custTypeRows = Object.keys(cTypeMap).map(function(k) {
+    const r = cTypeMap[k];
+    const cCount = Object.keys(r.customers).length;
+    const asp = r.qty > 0 ? r.amt / r.qty : 0;
+    const share = totalUniqueCustomers > 0 ? (cCount / totalUniqueCustomers) * 100 : 0;
+    return [region, r.type, cCount, r.orders, r.qty, roundMetric_(r.amt, dec), roundMetric_(asp, dec), roundMetric_(share, 2) + '%'];
+  });
+
+  // 8. Shipping Type
+  const shipMap = {};
+  for (let i = 0; i < uniqueOrders.length; i++) {
+    const o = uniqueOrders[i];
+    const k = o.shippingType || 'Unspecified';
+    if (!shipMap[k]) {
+      shipMap[k] = { type: k, inv: 0, qty: 0, before: 0, ship: 0, after: 0 };
+    }
+    shipMap[k].inv += 1;
+    shipMap[k].qty += o.qty;
+    shipMap[k].before += o.beforeShipping;
+    shipMap[k].ship += o.shippingCharges;
+    shipMap[k].after += o.afterShipping;
+  }
+  const shipTypeRows = Object.keys(shipMap).map(function(k) {
+    const r = shipMap[k];
+    return [region, r.type, r.inv, r.qty, roundMetric_(r.before, dec), roundMetric_(r.ship, dec), roundMetric_(r.after, dec)];
+  });
+
+  return {
+    customerRows: customerRows,
+    yearRows: yearRows,
+    countryRows: countryRows,
+    hdposRows: hdposRows,
+    yearCmpRows: yearCmpRows,
+    sourceRows: sourceRows,
+    custTypeRows: custTypeRows,
+    shipTypeRows: shipTypeRows,
+  };
+}
+
+function writeReportSheet_(ss, sheetName, headers, rows) {
+  const sheet = ss.getSheetByName(sheetName) || initSheet_(ss, sheetName, headers);
+  const existingFilter = sheet.getFilter();
+  if (existingFilter) {
+    existingFilter.remove();
+  }
+  const headerRange = sheet.getRange(1, 1, 1, headers.length);
+  headerRange.setValues([headers]);
+  headerRange.setFontWeight('bold');
+  headerRange.setBackground('#0F172A');
+  headerRange.setFontColor('#FFFFFF');
+  sheet.setFrozenRows(1);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), headers.length)).clearContent();
+  }
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+  sheet.getRange(1, 1, Math.max(1, rows.length + 1), headers.length).createFilter();
+}
+
+function rebuildAllReports_(ss) {
+  const uaeOrders = readOrders_(ss, 'UAE');
+  const omanOrders = readOrders_(ss, 'OMAN');
+  const uae = buildRegionReportRows_(uaeOrders, 'UAE');
+  const oman = buildRegionReportRows_(omanOrders, 'OMAN');
+
+  writeReportSheet_(ss, SHEET_REPORT_CUSTOMER, REPORT_CUSTOMER_HEADERS, uae.customerRows.concat(oman.customerRows));
+  writeReportSheet_(ss, SHEET_REPORT_YEAR, REPORT_YEAR_HEADERS, uae.yearRows.concat(oman.yearRows));
+  writeReportSheet_(ss, SHEET_REPORT_COUNTRY, REPORT_COUNTRY_HEADERS, uae.countryRows.concat(oman.countryRows));
+  writeReportSheet_(ss, SHEET_REPORT_HDPOS, REPORT_HDPOS_HEADERS, uae.hdposRows.concat(oman.hdposRows));
+  writeReportSheet_(ss, SHEET_REPORT_YEAR_CMP, REPORT_YEAR_CMP_HEADERS, uae.yearCmpRows.concat(oman.yearCmpRows));
+  writeReportSheet_(ss, SHEET_REPORT_SOURCE, REPORT_SOURCE_HEADERS, uae.sourceRows.concat(oman.sourceRows));
+  writeReportSheet_(ss, SHEET_REPORT_CUST_TYPE, REPORT_CUST_TYPE_HEADERS, uae.custTypeRows.concat(oman.custTypeRows));
+  writeReportSheet_(ss, SHEET_REPORT_SHIP_TYPE, REPORT_SHIP_TYPE_HEADERS, uae.shipTypeRows.concat(oman.shipTypeRows));
+
+  return {
+    syncedReports: 8,
+    uaeOrders: uaeOrders.length,
+    omanOrders: omanOrders.length,
+  };
+}
+`;

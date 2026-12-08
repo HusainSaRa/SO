@@ -1,0 +1,229 @@
+import React, { useState } from 'react';
+import { Eye, EyeOff, FileSpreadsheet, LogIn, Plus } from 'lucide-react';
+import { Country, Credential, SessionUser } from '../types';
+import { authenticateUser, saveCredential } from '../services/sheetService';
+
+interface LoginScreenProps {
+  credentials: Credential[];
+  loadingCreds: boolean;
+  isGasConnected: boolean;
+  onLoginSuccess: (user: SessionUser) => void;
+  onCredentialsUpdated: (next: Credential[]) => void;
+  onOpenScriptModal: () => void;
+}
+
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  credentials,
+  loadingCreds,
+  isGasConnected,
+  onLoginSuccess,
+  onCredentialsUpdated,
+  onOpenScriptModal,
+}) => {
+  const [country, setCountry] = useState<Country>('UAE');
+  const [userName, setUserName] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // First-time setup mode when zero credentials exist yet
+  const [setupMode, setSetupMode] = useState(false);
+
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!userName.trim() || !password) {
+      setError('Please enter User Name and Password.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await authenticateUser(userName, password, country);
+    setSubmitting(false);
+
+    if (!res.ok || !res.user) {
+      setError(res.error || 'Invalid User Name, Password, or Country.');
+      return;
+    }
+
+    onLoginSuccess(res.user);
+  };
+
+  const handleBootstrapFirstUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!userName.trim() || !password) {
+      setError('Enter User Name and Password to create the first credential.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const firstCred: Credential = {
+        id: `cred_${Date.now()}`,
+        sNo: 1,
+        userName: userName.trim(),
+        country,
+        password,
+        status: 'Active',
+      };
+      const updated = await saveCredential(firstCred);
+      onCredentialsUpdated(updated);
+      onLoginSuccess({ userName: firstCred.userName, country: firstCred.country });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save first credential.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const noCredsExist = !loadingCreds && credentials.length === 0;
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+      <header className="w-full border-b border-slate-800 bg-slate-900 px-4 sm:px-8 py-4">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between">
+          <span className="text-xl font-bold tracking-tight text-white">GulfSheet</span>
+          <button
+            type="button"
+            onClick={onOpenScriptModal}
+            className="inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-700"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-slate-300" />
+            <span>{isGasConnected ? 'Google Sheet Linked' : 'Connect Google Script'}</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-md my-auto px-4 py-8">
+        <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              {setupMode ? 'Create First Account' : 'Sara Online Store'}
+            </h1>
+            <p className="text-sm text-slate-500">
+              {setupMode
+                ? 'Create your initial UAE or OMAN login credential in the Credentials sheet.'
+                : 'Sign in with your UAE or OMAN credentials to access country data, invoices, and reports.'}
+            </p>
+          </div>
+
+          <form
+            onSubmit={setupMode ? handleBootstrapFirstUser : handleSignIn}
+            className="mt-6 space-y-5"
+          >
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700">COUNTRY</span>
+              <div className="grid grid-cols-2 rounded-md bg-slate-100 p-1">
+                {(['UAE', 'OMAN'] as Country[]).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      setCountry(c);
+                      setError('');
+                    }}
+                    className={`rounded py-2 text-xs font-semibold transition-colors ${
+                      country === c
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="gate-username"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
+                USER NAME
+              </label>
+              <input
+                id="gate-username"
+                type="text"
+                autoFocus
+                value={userName}
+                onChange={(e) => setUserName(e.target.value)}
+                placeholder="Enter user name"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="gate-password"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
+                PASSWORD
+              </label>
+              <div className="relative">
+                <input
+                  id="gate-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {error && <p className="text-xs font-medium text-red-700">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={submitting || loadingCreds}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {setupMode ? <Plus className="h-4 w-4" /> : <LogIn className="h-4 w-4" />}
+              {loadingCreds
+                ? 'Loading Credentials...'
+                : submitting
+                  ? 'Please wait...'
+                  : setupMode
+                    ? `Create & Sign In to ${country}`
+                    : `Sign In to ${country}`}
+            </button>
+          </form>
+
+          {noCredsExist && (
+            <div className="mt-5 border-t border-slate-200 pt-4 text-center">
+              <p className="text-xs text-slate-500">
+                {setupMode
+                  ? 'Already have credentials in a Google Sheet?'
+                  : 'No credentials found yet in this workspace.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupMode((v) => !v);
+                  setError('');
+                }}
+                className="mt-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800"
+              >
+                {setupMode ? 'Back to Sign In' : 'Create First Credential'}
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      <footer className="mx-auto w-full max-w-5xl text-center text-xs text-slate-400">
+        UAE &amp; OMAN Multi-Country Order &amp; Invoice Sheet Ledger
+      </footer>
+    </div>
+  );
+};

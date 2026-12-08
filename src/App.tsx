@@ -1,0 +1,430 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  Link2,
+  LogOut,
+  Menu,
+  Plus,
+  RefreshCw,
+  Table2,
+  X,
+} from 'lucide-react';
+import { AppPage, Credential, Customer, OrderRow, SessionUser } from './types';
+import {
+  fetchCredentials,
+  fetchCustomers,
+  fetchOrders,
+  getSavedScriptUrl,
+  getSavedSession,
+  saveSession,
+} from './services/sheetService';
+import { CredentialsPage } from './components/CredentialsPage';
+import { DataPage } from './components/DataPage';
+import { InvoicesPage } from './components/InvoicesPage';
+import { ReportsPage } from './components/ReportsPage';
+import { AppsScriptModal } from './components/AppsScriptModal';
+import { LoginScreen } from './components/LoginScreen';
+
+export default function App() {
+  const [page, setPage] = useState<AppPage>('credentials');
+  const [session, setSession] = useState<SessionUser | null>(() => getSavedSession());
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+
+  const [loadingCreds, setLoadingCreds] = useState(false);
+  const [loadingCountryData, setLoadingCountryData] = useState(false);
+  const [errorBanner, setErrorBanner] = useState('');
+
+  const [scriptModalOpen, setScriptModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedInvoiceOrderId, setSelectedInvoiceOrderId] = useState<string | null>(null);
+  const [triggerNewRowCount, setTriggerNewRowCount] = useState(0);
+  const [isGasConnected, setIsGasConnected] = useState<boolean>(() => Boolean(getSavedScriptUrl()));
+
+  const loadCredentials = useCallback(async () => {
+    setLoadingCreds(true);
+    try {
+      const data = await fetchCredentials();
+      setCredentials(data);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to load credentials.');
+    } finally {
+      setLoadingCreds(false);
+    }
+  }, []);
+
+  const loadCountryScope = useCallback(async (user: SessionUser | null) => {
+    if (!user) {
+      setOrders([]);
+      setCustomers([]);
+      return;
+    }
+    setLoadingCountryData(true);
+    setErrorBanner('');
+    try {
+      const [countryOrders, countryCustomers] = await Promise.all([
+        fetchOrders(user.country),
+        fetchCustomers(user.country),
+      ]);
+      setOrders(countryOrders);
+      setCustomers(countryCustomers);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : `Unable to load ${user.country} data.`);
+    } finally {
+      setLoadingCountryData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCredentials();
+  }, [loadCredentials]);
+
+  useEffect(() => {
+    loadCountryScope(session);
+  }, [session, loadCountryScope]);
+
+  const handleLoginSuccess = (user: SessionUser) => {
+    saveSession(user);
+    setSession(user);
+    setSelectedInvoiceOrderId(null);
+    setPage('data');
+  };
+
+  const handleLogout = () => {
+    saveSession(null);
+    setSession(null);
+    setOrders([]);
+    setCustomers([]);
+    setPage('credentials');
+  };
+
+  const handleNavigate = (target: AppPage) => {
+    setMobileMenuOpen(false);
+    if (target !== 'credentials' && !session) {
+      setPage('credentials');
+      setErrorBanner('Sign in with a UAE or OMAN credential first to open Data, Invoices, or Reports.');
+      return;
+    }
+    setErrorBanner('');
+    setPage(target);
+  };
+
+  const handleRefreshAll = async () => {
+    setIsGasConnected(Boolean(getSavedScriptUrl()));
+    await loadCredentials();
+    if (session) {
+      await loadCountryScope(session);
+    }
+  };
+
+  const navItems: { id: AppPage; label: string; icon: React.ReactNode; locked?: boolean }[] = [
+    { id: 'credentials', label: 'Credentials', icon: <KeyRound className="h-4 w-4" /> },
+    { id: 'data', label: 'Data', icon: <Table2 className="h-4 w-4" />, locked: !session },
+    { id: 'invoices', label: 'Invoices', icon: <FileText className="h-4 w-4" />, locked: !session },
+    { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, locked: !session },
+  ];
+
+  const pageLabel =
+    page === 'credentials'
+      ? 'Credentials & Login'
+      : page === 'data'
+        ? `${session?.country || ''} Data`
+        : page === 'invoices'
+          ? `${session?.country || ''} Invoices`
+          : `${session?.country || ''} Reports`;
+
+  if (!session) {
+    return (
+      <>
+        <LoginScreen
+          credentials={credentials}
+          loadingCreds={loadingCreds}
+          isGasConnected={isGasConnected}
+          onLoginSuccess={handleLoginSuccess}
+          onCredentialsUpdated={setCredentials}
+          onOpenScriptModal={() => setScriptModalOpen(true)}
+        />
+        <AppsScriptModal
+          isOpen={scriptModalOpen}
+          onClose={() => setScriptModalOpen(false)}
+          onConnectionChanged={handleRefreshAll}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
+        <div className="flex h-16 items-center px-5 border-b border-slate-800 bg-slate-900">
+          <span className="text-xl font-bold tracking-tight text-white whitespace-nowrap">
+            GulfSheet
+          </span>
+        </div>
+
+        <div className="flex-1 px-3 py-5 space-y-1">
+          {navItems.map((item) => {
+            const active = page === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-50 text-blue-800'
+                    : item.locked
+                      ? 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {item.id === 'data' && session && (
+                  <span className="text-sm font-semibold text-slate-600 tabular-nums">{orders.length}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="border-t border-slate-200 p-4 space-y-3">
+          {session && (
+            <div className="text-xs text-slate-600 space-y-1">
+              <div className="font-semibold text-slate-900 truncate">{session.userName}</div>
+              <div className="text-blue-700 font-semibold">
+                {session.country} Scope &middot; <span className="tabular-nums">{customers.length}</span> customers
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setScriptModalOpen(true)}
+            className="flex w-full items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-slate-500" />
+            <span>{isGasConnected ? 'Google Sheet Linked' : 'Connect Google Script'}</span>
+          </button>
+
+          {session && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign Out</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-50 flex w-64 flex-col bg-white border-r border-slate-200">
+            <div className="flex h-16 items-center justify-between px-5 border-b border-slate-800 bg-slate-900">
+              <span className="text-xl font-bold tracking-tight text-white">GulfSheet</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 px-3 py-4 space-y-1">
+              {navItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-sm font-semibold ${
+                    page === item.id
+                      ? 'bg-blue-50 text-blue-800'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="border-t border-slate-200 p-4 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setScriptModalOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>{isGasConnected ? 'Google Sheet Linked' : 'Connect Google Script'}</span>
+              </button>
+              {session && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleLogout();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out ({session.country})</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-60 flex flex-col min-w-0">
+        {/* Top Bar (3-zone contract) */}
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-8 border-b border-slate-800 bg-slate-900 px-4 sm:px-6 text-white">
+          {/* Zone 1: Page Breadcrumb / Title */}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-md p-2 text-slate-200 hover:bg-slate-800 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <h1 className="text-lg font-bold tracking-tight text-white truncate whitespace-nowrap">
+              {pageLabel}
+            </h1>
+          </div>
+
+          {/* Zone 2: Clean Typography Nav / Context */}
+          <nav className="hidden md:flex items-center gap-6 text-sm text-slate-300">
+            {session ? (
+              <span className="whitespace-nowrap">
+                Operator: <span className="font-bold text-white">{session.userName}</span>
+                <span className="mx-2 text-slate-500">&middot;</span>
+                Country: <span className="font-bold text-blue-300">{session.country}</span>
+                <span className="mx-2 text-slate-500">&middot;</span>
+                <span className="text-slate-300">{isGasConnected ? 'Google Sheet Sync' : 'Local Sheet Mode'}</span>
+              </span>
+            ) : (
+              <span className="whitespace-nowrap">
+                Not signed in &middot; Select UAE or OMAN
+              </span>
+            )}
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            {page === 'data' && session ? (
+              <button
+                type="button"
+                onClick={() => setTriggerNewRowCount((c) => c + 1)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                Add New Row (F2)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRefreshAll}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-700 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    loadingCreds || loadingCountryData ? 'animate-spin' : ''
+                  }`}
+                />
+                Sync Sheet
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-4">
+          {errorBanner && (
+            <div className="no-print flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
+              <span>{errorBanner}</span>
+              <button
+                type="button"
+                onClick={() => setErrorBanner('')}
+                className="text-red-700 hover:text-red-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {page === 'credentials' && (
+            <CredentialsPage
+              credentials={credentials}
+              loading={loadingCreds}
+              session={session}
+              onCredentialsUpdated={setCredentials}
+              onLoginSuccess={handleLoginSuccess}
+              onLogout={handleLogout}
+              onGoToData={() => setPage('data')}
+            />
+          )}
+
+          {page === 'data' && session && (
+            <DataPage
+              country={session.country}
+              orders={orders}
+              loading={loadingCountryData}
+              onOrdersUpdated={setOrders}
+              onCustomerSaved={(saved) =>
+                setCustomers((prev) => {
+                  const exists = prev.some((c) => c.mobileNumber === saved.mobileNumber);
+                  return exists
+                    ? prev.map((c) => (c.mobileNumber === saved.mobileNumber ? saved : c))
+                    : [...prev, saved];
+                })
+              }
+              onOpenInvoice={(order) => {
+                setSelectedInvoiceOrderId(order.id);
+                setPage('invoices');
+              }}
+              triggerNewRowCount={triggerNewRowCount}
+            />
+          )}
+
+          {page === 'invoices' && session && (
+            <InvoicesPage
+              country={session.country}
+              orders={orders}
+              selectedOrderId={selectedInvoiceOrderId}
+              onOrdersUpdated={setOrders}
+            />
+          )}
+
+          {page === 'reports' && session && (
+            <ReportsPage country={session.country} orders={orders} />
+          )}
+        </main>
+      </div>
+
+      <AppsScriptModal
+        isOpen={scriptModalOpen}
+        onClose={() => setScriptModalOpen(false)}
+        onConnectionChanged={handleRefreshAll}
+      />
+    </div>
+  );
+}

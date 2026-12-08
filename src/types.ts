@@ -1,0 +1,91 @@
+export type Country = 'UAE' | 'OMAN';
+
+export type CredentialStatus = 'Active' | 'Inactive';
+
+export interface Credential {
+  id: string;
+  sNo: number;
+  userName: string;
+  country: Country;
+  password: string;
+  status: CredentialStatus;
+}
+
+export interface Customer {
+  mobileNumber: string;
+  customerName: string;
+  customerAddress: string;
+  customerCountry: string;
+  customerEmailId: string;
+  customerType: string;
+  source: string;
+  sheetCountry: Country;
+}
+
+export interface OrderRow {
+  id: string;
+  sheetCountry: Country;
+  mobileNumber: string;
+  orderId: string;
+  sNo: number;
+  modelNumber: string;
+  size: string;
+  hdposSize: string;
+  colour: string;
+  qty: number;
+  price: number;
+  discount: number;
+  afterDiscountPrice: number;
+  customerName: string;
+  customerAddress: string;
+  customerCountry: string;
+  customerEmailId: string;
+  dateOfInvoice: string;
+  hdposInvoiceNumber: string;
+  salesExecutive: string;
+  hdposSaleStatus: string;
+  source: string;
+  customerType: string;
+  shippingType: string;
+  shippingCharges: number;
+  paymentMode: string;
+  deliveryBy: string;
+}
+
+export type AppPage = 'credentials' | 'data' | 'invoices' | 'reports';
+
+export interface SessionUser {
+  userName: string;
+  country: Country;
+}
+
+export interface DataFilters {
+  mobileNumber: string;
+  orderId: string;
+  customerName: string;
+  customerMobileNumber: string;
+}
+
+export interface InvoiceRecord {
+  sheetCountry: Country;
+  invoiceNumber: string;
+  orderId: string;
+  dateOfInvoice: string;
+  mobileNumber: string;
+  customerName: string;
+  customerAddress: string;
+  customerCountry: string;
+  customerEmailId: string;
+  salesExecutive: string;
+  paymentMode: string;
+  deliveryFrom: string;
+  totalQty: number;
+  grossBeforeDiscount: number;
+  discountTotal: number;
+  taxableTotal: number;
+  vatTotal: number;
+  shippingType: string;
+  shippingCharges: number;
+  grandTotal: number;
+  hdposSaleStatus: string;
+}

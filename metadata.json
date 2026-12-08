@@ -1,0 +1,6 @@
+{
+  "name": "GulfSheet Order & Invoice Ledger",
+  "description": "UAE & OMAN multi-country order management, customer directory, invoicing, and reporting workspace powered by Google Apps Script and Google Sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
