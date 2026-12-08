@@ -506,8 +506,11 @@ export function formatMoney(amount: number, country: Country): string {
   return `${currency} ${Number(amount || 0).toFixed(decimals)}`;
 }
 
+export const DEFAULT_BRAND_LOGO = '/assets/aistudio/Picture1_1b6d32c3.png';
+export const DEFAULT_BRAND_QR = '/assets/aistudio/Picture2_6e27b192.jpg';
+
 export function getBrandLogo(): string {
-  return localStorage.getItem(STORAGE_KEYS.BRAND_LOGO) || '';
+  return DEFAULT_BRAND_LOGO;
 }
 
 export function saveBrandLogo(dataUrl: string): void {
@@ -519,7 +522,7 @@ export function saveBrandLogo(dataUrl: string): void {
 }
 
 export function getBrandQr(): string {
-  return localStorage.getItem(STORAGE_KEYS.BRAND_QR) || '';
+  return DEFAULT_BRAND_QR;
 }
 
 export function saveBrandQr(dataUrl: string): void {
@@ -530,21 +533,12 @@ export function saveBrandQr(dataUrl: string): void {
   }
 }
 
-export async function fetchBrandAssets(): Promise<{ logo: string; qr: string }> {
-  const local = { logo: getBrandLogo(), qr: getBrandQr() };
-  if (!getSavedScriptUrl()) {
-    return local;
-  }
-  try {
-    const res = await callGas<{ ok: boolean; data?: { logo?: string; qr?: string } }>('getBrandAssets');
-    const logo = res.data?.logo || local.logo;
-    const qr = res.data?.qr || local.qr;
-    if (res.data?.logo) saveBrandLogo(res.data.logo);
-    if (res.data?.qr) saveBrandQr(res.data.qr);
-    return { logo, qr };
-  } catch {
-    return local;
-  }
+export async function fetchBrandAssets(): Promise<{
+  logo: string;
+  qr: string;
+  needsRedeploy?: boolean;
+}> {
+  return { logo: DEFAULT_BRAND_LOGO, qr: DEFAULT_BRAND_QR };
 }
 
 export async function saveBrandAssetToSheet(
