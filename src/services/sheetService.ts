@@ -9,8 +9,8 @@ const STORAGE_KEYS = {
   SESSION: 'gulfsheet_session',
   COUNTRY_OPTIONS: 'gulfsheet_country_options',
   SOURCE_OPTIONS: 'gulfsheet_source_options',
-  BRAND_LOGO: 'gulfsheet_brand_logo',
-  BRAND_QR: 'gulfsheet_brand_qr',
+  BRAND_LOGO: 'gulfsheet_brand_logo_v2',
+  BRAND_QR: 'gulfsheet_brand_qr_v2',
   OMAN_INVOICE_DRAFTS: 'gulfsheet_oman_invoice_drafts',
 };
 
@@ -527,6 +527,58 @@ export function saveBrandQr(dataUrl: string): void {
     localStorage.setItem(STORAGE_KEYS.BRAND_QR, dataUrl);
   } else {
     localStorage.removeItem(STORAGE_KEYS.BRAND_QR);
+  }
+}
+
+export async function fetchBrandAssets(): Promise<{ logo: string; qr: string }> {
+  const local = { logo: getBrandLogo(), qr: getBrandQr() };
+  if (!getSavedScriptUrl()) {
+    return local;
+  }
+  try {
+    const res = await callGas<{ ok: boolean; data?: { logo?: string; qr?: string } }>('getBrandAssets');
+    const logo = res.data?.logo || local.logo;
+    const qr = res.data?.qr || local.qr;
+    if (res.data?.logo) saveBrandLogo(res.data.logo);
+    if (res.data?.qr) saveBrandQr(res.data.qr);
+    return { logo, qr };
+  } catch {
+    return local;
+  }
+}
+
+export async function saveBrandAssetToSheet(
+  key: 'logo' | 'qr',
+  value: string
+): Promise<{ savedToSheet: boolean; needsRedeploy?: boolean; message: string }> {
+  if (key === 'logo') saveBrandLogo(value);
+  if (key === 'qr') saveBrandQr(value);
+
+  if (!getSavedScriptUrl()) {
+    return {
+      savedToSheet: false,
+      message: `${key === 'logo' ? 'Logo' : 'QR Code'} saved locally.`,
+    };
+  }
+
+  try {
+    await callGas<{ ok: boolean }>('saveBrandAsset', {
+      payload: { key, value },
+    });
+    return {
+      savedToSheet: true,
+      message: `${key === 'logo' ? 'Logo' : 'QR Code'} saved to Google Sheet for all PCs.`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to save image to Google Sheet.';
+    if (msg.includes('Unknown POST action')) {
+      return {
+        savedToSheet: false,
+        needsRedeploy: true,
+        message: 'Saved locally. Update Code.gs (New Version) in Apps Script to sync Logo/QR across all PCs.',
+      };
+    }
+    return { savedToSheet: false, message: msg };
   }
 }
 

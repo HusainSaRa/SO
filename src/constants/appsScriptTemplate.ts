@@ -25,6 +25,7 @@ const SHEET_REPORT_YEAR_CMP = 'Report_Year_Comparison';
 const SHEET_REPORT_SOURCE = 'Report_Source';
 const SHEET_REPORT_CUST_TYPE = 'Report_Customer_Type';
 const SHEET_REPORT_SHIP_TYPE = 'Report_Shipping_Type';
+const SHEET_BRAND_SETTINGS = 'BrandSettings';
 
 const CREDENTIAL_HEADERS = [
   'S.NO',
@@ -104,6 +105,7 @@ const REPORT_YEAR_CMP_HEADERS = ['REGION', 'MONTH', 'YEAR', 'QTY SOLD', 'SALES A
 const REPORT_SOURCE_HEADERS = ['REGION', 'SOURCE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL AMOUNT', 'AVERAGE PER INVOICE', 'AVERAGE PER PIECE PRICE', 'AVERAGE QTY PER INVOICE'];
 const REPORT_CUST_TYPE_HEADERS = ['REGION', 'CUSTOMER TYPE', 'CUSTOMER COUNT', 'ORDERS COUNT', 'TOTAL SOLD QTY', 'TOTAL AMOUNT', 'ASP', 'CUSTOMER SHARES %'];
 const REPORT_SHIP_TYPE_HEADERS = ['REGION', 'SHIPPING TYPE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AFTER SHIPPING'];
+const BRAND_HEADERS = ['KEY', 'VALUE'];
 
 function ensureSheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -122,6 +124,7 @@ function ensureSheets_() {
   initSheet_(ss, SHEET_REPORT_SOURCE, REPORT_SOURCE_HEADERS);
   initSheet_(ss, SHEET_REPORT_CUST_TYPE, REPORT_CUST_TYPE_HEADERS);
   initSheet_(ss, SHEET_REPORT_SHIP_TYPE, REPORT_SHIP_TYPE_HEADERS);
+  initSheet_(ss, SHEET_BRAND_SETTINGS, BRAND_HEADERS);
   return ss;
 }
 
@@ -264,6 +267,12 @@ function doPost(e) {
         const data = rebuildAllReports_(ss);
         return jsonResponse_({ ok: true, data: data });
       }
+
+      case 'getBrandAssets':
+        return jsonResponse_({ ok: true, data: readBrandAssets_(ss) });
+
+      case 'saveBrandAsset':
+        return jsonResponse_({ ok: true, data: saveBrandAsset_(ss, body.payload) });
 
       default:
         return jsonResponse_({ ok: false, error: 'Unknown POST action: ' + action });
@@ -872,5 +881,40 @@ function rebuildAllReports_(ss) {
     uaeOrders: uaeOrders.length,
     omanOrders: omanOrders.length,
   };
+}
+
+function readBrandAssets_(ss) {
+  const sheet = ss.getSheetByName(SHEET_BRAND_SETTINGS) || initSheet_(ss, SHEET_BRAND_SETTINGS, BRAND_HEADERS);
+  const rows = sheet.getDataRange().getValues();
+  const result = { logo: '', qr: '' };
+  for (let i = 1; i < rows.length; i++) {
+    const key = String(rows[i][0] || '').trim();
+    const val = String(rows[i][1] || '').trim();
+    if (key === 'logo') result.logo = val;
+    if (key === 'qr') result.qr = val;
+  }
+  return result;
+}
+
+function saveBrandAsset_(ss, payload) {
+  const sheet = ss.getSheetByName(SHEET_BRAND_SETTINGS) || initSheet_(ss, SHEET_BRAND_SETTINGS, BRAND_HEADERS);
+  const key = String((payload && payload.key) || '').trim();
+  const value = String((payload && payload.value) || '').trim();
+  if (!key) return readBrandAssets_(ss);
+
+  const rows = sheet.getDataRange().getValues();
+  let targetRow = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === key) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, 2).setValues([[key, value]]);
+  } else {
+    sheet.appendRow([key, value]);
+  }
+  return readBrandAssets_(ss);
 }
 `;

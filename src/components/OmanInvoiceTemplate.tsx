@@ -20,6 +20,7 @@ export interface OmanInvoiceData {
 
 interface OmanInvoiceTemplateProps {
   invoice: OmanInvoiceData;
+  logoUrl: string;
   edits: OmanInvoiceEdits;
   onChangeEdits: (next: OmanInvoiceEdits) => void;
 }
@@ -41,6 +42,7 @@ function formatOmr(val: number): string {
 
 export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
   invoice,
+  logoUrl,
   edits,
   onChangeEdits,
 }) => {
@@ -89,28 +91,36 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
           </h2>
         </div>
         <div className="w-[120px] shrink-0 border-l border-[#2c5270] bg-white flex flex-col items-center justify-center p-1.5">
-          <div className="flex flex-col items-center justify-center">
-            <svg viewBox="0 0 64 46" className="h-8 w-10" aria-label="Sara Logo">
-              <defs>
-                <linearGradient id="omanSaraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#16a34a" />
-                  <stop offset="55%" stopColor="#0284c7" />
-                  <stop offset="100%" stopColor="#1e3a8a" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M42 8c-8-4-22-2-22 7 0 10 24 7 24 18 0 9-14 12-26 8"
-                fill="none"
-                stroke="url(#omanSaraGrad)"
-                strokeWidth="5.5"
-                strokeLinecap="round"
-              />
-              <circle cx="42" cy="9" r="2.8" fill="#16a34a" />
-            </svg>
-            <span className="text-[13px] font-semibold italic leading-none text-[#0284c7]">
-              sara
-            </span>
-          </div>
+          {logoUrl ? (
+            <img
+              src={logoUrl}
+              alt="Sara Logo"
+              className="h-12 w-20 object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center">
+              <svg viewBox="0 0 64 46" className="h-8 w-10" aria-label="Sara Logo">
+                <defs>
+                  <linearGradient id="omanSaraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#16a34a" />
+                    <stop offset="55%" stopColor="#0284c7" />
+                    <stop offset="100%" stopColor="#1e3a8a" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M42 8c-8-4-22-2-22 7 0 10 24 7 24 18 0 9-14 12-26 8"
+                  fill="none"
+                  stroke="url(#omanSaraGrad)"
+                  strokeWidth="5.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="42" cy="9" r="2.8" fill="#16a34a" />
+              </svg>
+              <span className="text-[13px] font-semibold italic leading-none text-[#0284c7]">
+                sara
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
