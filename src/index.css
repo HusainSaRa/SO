@@ -21,10 +21,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+@page {
+  size: A4 landscape;
+  margin: 5mm;
+}
+
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+  html,
+  body {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
   .no-print {
     display: none !important;
@@ -32,12 +45,13 @@
   .print-only {
     display: block !important;
   }
-  body {
-    background: #ffffff !important;
-    color: #0f172a !important;
-  }
-  @page {
-    size: A4 landscape;
-    margin: 6mm;
+  .invoice-print-sheet {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    zoom: 0.9;
   }
 }

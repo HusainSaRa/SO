@@ -201,12 +201,13 @@ function doGet(e) {
 
 function doPost(e) {
   try {
-    const ss = ensureSheets_();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
     const body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
     const action = body.action || '';
 
     switch (action) {
       case 'ping':
+        ensureSheets_();
         return jsonResponse_({ ok: true, spreadsheetName: ss.getName() });
 
       case 'getCredentials':
@@ -233,37 +234,27 @@ function doPost(e) {
       case 'saveCustomer':
         return jsonResponse_({ ok: true, data: saveCustomer_(ss, body.country, body.payload) });
 
-      case 'saveOrder': {
-        const data = saveOrder_(ss, body.country, body.payload);
-        rebuildAllReports_(ss);
-        return jsonResponse_({ ok: true, data: data });
-      }
+      case 'saveOrder':
+        return jsonResponse_({ ok: true, data: saveOrder_(ss, body.country, body.payload) });
 
-      case 'saveOrdersBatch': {
-        const data = saveOrdersBatch_(ss, body.country, body.payload);
-        rebuildAllReports_(ss);
-        return jsonResponse_({ ok: true, data: data });
-      }
+      case 'saveOrdersBatch':
+        return jsonResponse_({ ok: true, data: saveOrdersBatch_(ss, body.country, body.payload) });
 
-      case 'deleteOrder': {
-        const data = deleteOrder_(ss, body.country, body.payload);
-        rebuildAllReports_(ss);
-        return jsonResponse_({ ok: true, data: data });
-      }
+      case 'deleteOrder':
+        return jsonResponse_({ ok: true, data: deleteOrder_(ss, body.country, body.payload) });
 
-      case 'saveInvoice': {
-        const data = saveInvoice_(ss, body.country, body.payload);
-        rebuildAllReports_(ss);
-        return jsonResponse_({ ok: true, data: data });
-      }
+      case 'saveInvoice':
+        return jsonResponse_({ ok: true, data: saveInvoice_(ss, body.country, body.payload) });
 
       case 'syncAll': {
+        ensureSheets_();
         const data = syncAll_(ss, body.payload);
         rebuildAllReports_(ss);
         return jsonResponse_({ ok: true, data: data });
       }
 
       case 'syncReports': {
+        ensureSheets_();
         const data = rebuildAllReports_(ss);
         return jsonResponse_({ ok: true, data: data });
       }
@@ -283,7 +274,7 @@ function doPost(e) {
 }
 
 function readCredentials_(ss) {
-  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS) || initSheet_(ss, SHEET_CREDENTIALS, CREDENTIAL_HEADERS);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   return rows.slice(1).filter(r => r[1] !== '').map((r, idx) => ({
@@ -297,7 +288,7 @@ function readCredentials_(ss) {
 }
 
 function saveCredential_(ss, cred) {
-  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS) || initSheet_(ss, SHEET_CREDENTIALS, CREDENTIAL_HEADERS);
   const rows = sheet.getDataRange().getValues();
   let targetRow = -1;
 
@@ -327,7 +318,7 @@ function saveCredential_(ss, cred) {
 }
 
 function deleteCredential_(ss, payload) {
-  const sheet = ss.getSheetByName(SHEET_CREDENTIALS);
+  const sheet = ss.getSheetByName(SHEET_CREDENTIALS) || initSheet_(ss, SHEET_CREDENTIALS, CREDENTIAL_HEADERS);
   const rows = sheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
     if (Number(rows[i][0]) === Number(payload.sNo) && String(rows[i][1]) === String(payload.userName)) {
@@ -355,7 +346,8 @@ function verifyLogin_(ss, payload) {
 }
 
 function readCustomers_(ss, country) {
-  const sheet = ss.getSheetByName(getCustomerSheetName_(country));
+  const name = getCustomerSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, CUSTOMER_HEADERS);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   const cleanCountry = String(country).toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE';
@@ -379,7 +371,8 @@ function lookupCustomer_(ss, country, mobileNumber) {
 }
 
 function saveCustomer_(ss, country, cust) {
-  const sheet = ss.getSheetByName(getCustomerSheetName_(country));
+  const name = getCustomerSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, CUSTOMER_HEADERS);
   const rows = sheet.getDataRange().getValues();
   const target = normalizePhone_(cust.mobileNumber);
   let targetRow = -1;
@@ -410,7 +403,8 @@ function saveCustomer_(ss, country, cust) {
 }
 
 function readOrders_(ss, country) {
-  const sheet = ss.getSheetByName(getDataSheetName_(country));
+  const name = getDataSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   const cleanCountry = String(country).toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE';
@@ -453,20 +447,8 @@ function formatDateValue_(val) {
   return String(val);
 }
 
-function saveOrder_(ss, country, order) {
-  const sheet = ss.getSheetByName(getDataSheetName_(country));
-  const rows = sheet.getDataRange().getValues();
-  let targetRow = -1;
-
-  for (let i = 1; i < rows.length; i++) {
-    if (Number(rows[i][2]) === Number(order.sNo) && String(rows[i][1]) === String(order.orderId)) {
-      targetRow = i + 1;
-      break;
-    }
-  }
-
-  const nextSNo = order.sNo || (rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[2]) || 0)) + 1 : 1);
-  const rowValues = [
+function toOrderRowValues_(country, order, nextSNo) {
+  return [
     String(order.mobileNumber || '').trim(),
     String(order.orderId || '').trim(),
     nextSNo,
@@ -493,6 +475,23 @@ function saveOrder_(ss, country, order) {
     String(order.paymentMode || '').trim(),
     String(order.deliveryBy || '').trim(),
   ];
+}
+
+function saveOrder_(ss, country, order) {
+  const name = getDataSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const rows = sheet.getDataRange().getValues();
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (Number(rows[i][2]) === Number(order.sNo) && String(rows[i][1]) === String(order.orderId)) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const nextSNo = order.sNo || (rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[2]) || 0)) + 1 : 1);
+  const rowValues = toOrderRowValues_(country, order, nextSNo);
 
   if (targetRow > 0) {
     sheet.getRange(targetRow, 1, 1, DATA_HEADERS.length).setValues([rowValues]);
@@ -504,7 +503,8 @@ function saveOrder_(ss, country, order) {
 }
 
 function deleteOrder_(ss, country, payload) {
-  const sheet = ss.getSheetByName(getDataSheetName_(country));
+  const name = getDataSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
   const rows = sheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
     if (Number(rows[i][2]) === Number(payload.sNo) && String(rows[i][1]) === String(payload.orderId)) {
@@ -517,9 +517,36 @@ function deleteOrder_(ss, country, payload) {
 
 function saveOrdersBatch_(ss, country, ordersList) {
   const list = Array.isArray(ordersList) ? ordersList : [];
-  for (let i = 0; i < list.length; i++) {
-    saveOrder_(ss, country, list[i]);
+  if (list.length === 0) return readOrders_(ss, country);
+
+  const name = getDataSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const rows = sheet.getDataRange().getValues();
+  let maxSNo = rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[2]) || 0)) : 0;
+  const toAppend = [];
+
+  for (let idx = 0; idx < list.length; idx++) {
+    const order = list[idx];
+    let targetRow = -1;
+    for (let i = 1; i < rows.length; i++) {
+      if (Number(rows[i][2]) === Number(order.sNo) && String(rows[i][1]) === String(order.orderId)) {
+        targetRow = i + 1;
+        break;
+      }
+    }
+    const nextSNo = order.sNo || (++maxSNo);
+    const rowValues = toOrderRowValues_(country, order, nextSNo);
+    if (targetRow > 0) {
+      sheet.getRange(targetRow, 1, 1, DATA_HEADERS.length).setValues([rowValues]);
+    } else {
+      toAppend.push(rowValues);
+    }
   }
+
+  if (toAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, DATA_HEADERS.length).setValues(toAppend);
+  }
+
   const orders = readOrders_(ss, country);
   orders.sort((a, b) => Number(a.sNo) - Number(b.sNo));
   return orders;
@@ -543,7 +570,8 @@ function syncAll_(ss, payload) {
 }
 
 function saveInvoice_(ss, country, inv) {
-  const sheet = ss.getSheetByName(getInvoiceSheetName_(country));
+  const name = getInvoiceSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, INVOICE_HEADERS);
   const rows = sheet.getDataRange().getValues();
   const targetInvNo = String(inv.invoiceNumber || '').trim();
   const targetOrderId = String(inv.orderId || '').trim();

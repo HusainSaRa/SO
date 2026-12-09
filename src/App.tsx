@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import { AppPage, Credential, Customer, OrderRow, SessionUser } from './types';
 import {
+  clearLastSyncError,
   fetchCredentials,
   fetchCustomers,
   fetchOrders,
   getSavedScriptUrl,
   getSavedSession,
   saveSession,
+  subscribeSyncStatus,
 } from './services/sheetService';
 import { CredentialsPage } from './components/CredentialsPage';
 import { DataPage } from './components/DataPage';
@@ -44,6 +46,16 @@ export default function App() {
   const [selectedInvoiceOrderId, setSelectedInvoiceOrderId] = useState<string | null>(null);
   const [triggerNewRowCount, setTriggerNewRowCount] = useState(0);
   const [isGasConnected, setIsGasConnected] = useState<boolean>(() => Boolean(getSavedScriptUrl()));
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+
+  useEffect(() => {
+    return subscribeSyncStatus((status) => {
+      setPendingSyncCount(status.pendingCount);
+      if (status.lastError) {
+        setErrorBanner(status.lastError);
+      }
+    });
+  }, []);
 
   const loadCredentials = useCallback(async () => {
     setLoadingCreds(true);
@@ -293,7 +305,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-60 flex flex-col min-w-0">
+      <div className="flex-1 lg:pl-60 print:pl-0 flex flex-col min-w-0">
         {/* Top Bar (3-zone contract) */}
         <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-8 border-b border-slate-800 bg-slate-900 px-4 sm:px-6 text-white">
           {/* Zone 1: Page Breadcrumb / Title */}
@@ -319,7 +331,13 @@ export default function App() {
                 <span className="mx-2 text-slate-500">&middot;</span>
                 Country: <span className="font-bold text-blue-300">{session.country}</span>
                 <span className="mx-2 text-slate-500">&middot;</span>
-                <span className="text-slate-300">{isGasConnected ? 'Google Sheet Sync' : 'Local Sheet Mode'}</span>
+                <span className={pendingSyncCount > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'}>
+                  {pendingSyncCount > 0
+                    ? `Saving to Google Sheet (${pendingSyncCount})...`
+                    : isGasConnected
+                      ? 'Google Sheet Sync'
+                      : 'Local Sheet Mode'}
+                </span>
               </span>
             ) : (
               <span className="whitespace-nowrap">
@@ -357,13 +375,16 @@ export default function App() {
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-4">
+        <main className="flex-1 p-4 sm:p-6 print:p-0 max-w-[1600px] print:max-w-none w-full mx-auto space-y-4 print:space-y-0">
           {errorBanner && (
             <div className="no-print flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
               <span>{errorBanner}</span>
               <button
                 type="button"
-                onClick={() => setErrorBanner('')}
+                onClick={() => {
+                  setErrorBanner('');
+                  clearLastSyncError();
+                }}
                 className="text-red-700 hover:text-red-900"
               >
                 <X className="h-4 w-4" />

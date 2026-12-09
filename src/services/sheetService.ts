@@ -83,6 +83,54 @@ export function normalizePhone(phone: string): string {
   return phone.replace(/\s+/g, '').trim();
 }
 
+export interface GasSyncStatus {
+  pendingCount: number;
+  lastError: string;
+}
+
+type SyncListener = (status: GasSyncStatus) => void;
+const syncListeners = new Set<SyncListener>();
+let pendingSyncCount = 0;
+let lastSyncError = '';
+let gasWriteQueue: Promise<void> = Promise.resolve();
+
+function notifySyncListeners() {
+  const snapshot: GasSyncStatus = {
+    pendingCount: pendingSyncCount,
+    lastError: lastSyncError,
+  };
+  syncListeners.forEach((listener) => listener(snapshot));
+}
+
+export function subscribeSyncStatus(listener: SyncListener): () => void {
+  syncListeners.add(listener);
+  listener({ pendingCount: pendingSyncCount, lastError: lastSyncError });
+  return () => {
+    syncListeners.delete(listener);
+  };
+}
+
+export function clearLastSyncError(): void {
+  lastSyncError = '';
+  notifySyncListeners();
+}
+
+function enqueueGasWrite(task: () => Promise<void>): void {
+  pendingSyncCount += 1;
+  lastSyncError = '';
+  notifySyncListeners();
+
+  gasWriteQueue = gasWriteQueue
+    .then(task)
+    .catch((err) => {
+      lastSyncError = err instanceof Error ? err.message : 'Google Sheet sync failed.';
+    })
+    .finally(() => {
+      pendingSyncCount = Math.max(0, pendingSyncCount - 1);
+      notifySyncListeners();
+    });
+}
+
 async function callGas<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const url = getSavedScriptUrl();
   if (!url) {
@@ -138,33 +186,41 @@ export async function fetchCredentials(): Promise<Credential[]> {
 }
 
 export async function saveCredential(cred: Credential): Promise<Credential[]> {
-  if (getSavedScriptUrl()) {
-    const res = await callGas<{ ok: boolean; data: Credential[] }>('saveCredential', { payload: cred });
-    writeStorage(STORAGE_KEYS.CREDENTIALS, res.data);
-    return res.data;
-  }
-
   const current = readStorage<Credential[]>(STORAGE_KEYS.CREDENTIALS, []);
   const idx = current.findIndex((c) => c.id === cred.id || c.sNo === cred.sNo);
   const updated = idx >= 0
     ? current.map((c, i) => (i === idx ? cred : c))
     : [...current, cred];
   writeStorage(STORAGE_KEYS.CREDENTIALS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      const res = await callGas<{ ok: boolean; data: Credential[] }>('saveCredential', { payload: cred });
+      if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+        writeStorage(STORAGE_KEYS.CREDENTIALS, res.data);
+      }
+    });
+  }
+
   return updated;
 }
 
 export async function deleteCredential(cred: Credential): Promise<Credential[]> {
-  if (getSavedScriptUrl()) {
-    const res = await callGas<{ ok: boolean; data: Credential[] }>('deleteCredential', {
-      payload: { sNo: cred.sNo, userName: cred.userName },
-    });
-    writeStorage(STORAGE_KEYS.CREDENTIALS, res.data);
-    return res.data;
-  }
-
   const current = readStorage<Credential[]>(STORAGE_KEYS.CREDENTIALS, []);
   const updated = current.filter((c) => c.id !== cred.id);
   writeStorage(STORAGE_KEYS.CREDENTIALS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      const res = await callGas<{ ok: boolean; data: Credential[] }>('deleteCredential', {
+        payload: { sNo: cred.sNo, userName: cred.userName },
+      });
+      if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+        writeStorage(STORAGE_KEYS.CREDENTIALS, res.data);
+      }
+    });
+  }
+
   return updated;
 }
 
@@ -218,20 +274,28 @@ export async function lookupCustomerByMobile(country: Country, mobileNumber: str
   const clean = normalizePhone(mobileNumber);
   if (!clean) return null;
 
+  // Instant local lookup first (customers are preloaded on login)
+  const all = readStorage<Customer[]>(STORAGE_KEYS.CUSTOMERS, []);
+  const localMatch =
+    all.find(
+      (c) => c.sheetCountry === country && normalizePhone(c.mobileNumber) === clean
+    ) || null;
+  if (localMatch) {
+    return localMatch;
+  }
+
   if (getSavedScriptUrl()) {
     const res = await callGas<{ ok: boolean; data: Customer | null }>('lookupCustomer', {
       country,
       mobileNumber: clean,
     });
+    if (res.data) {
+      writeStorage(STORAGE_KEYS.CUSTOMERS, [...all, res.data]);
+    }
     return res.data;
   }
 
-  const all = readStorage<Customer[]>(STORAGE_KEYS.CUSTOMERS, []);
-  return (
-    all.find(
-      (c) => c.sheetCountry === country && normalizePhone(c.mobileNumber) === clean
-    ) || null
-  );
+  return null;
 }
 
 export async function saveCustomer(country: Country, customer: Customer): Promise<Customer> {
@@ -239,13 +303,6 @@ export async function saveCustomer(country: Country, customer: Customer): Promis
     ...customer,
     sheetCountry: country,
   };
-
-  if (getSavedScriptUrl()) {
-    await callGas<{ ok: boolean; data: Customer }>('saveCustomer', {
-      country,
-      payload: normalizedCustomer,
-    });
-  }
 
   const all = readStorage<Customer[]>(STORAGE_KEYS.CUSTOMERS, []);
   const clean = normalizePhone(normalizedCustomer.mobileNumber);
@@ -256,6 +313,16 @@ export async function saveCustomer(country: Country, customer: Customer): Promis
     ? all.map((c, i) => (i === idx ? normalizedCustomer : c))
     : [...all, normalizedCustomer];
   writeStorage(STORAGE_KEYS.CUSTOMERS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      await callGas<{ ok: boolean; data: Customer }>('saveCustomer', {
+        country,
+        payload: normalizedCustomer,
+      });
+    });
+  }
+
   return normalizedCustomer;
 }
 
@@ -278,24 +345,35 @@ export async function saveOrder(country: Country, order: OrderRow): Promise<Orde
     sheetCountry: country,
   };
 
-  if (getSavedScriptUrl()) {
-    const res = await callGas<{ ok: boolean; data: OrderRow[] }>('saveOrder', {
-      country,
-      payload: scopedOrder,
-    });
-    const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-    const otherCountries = all.filter((o) => o.sheetCountry !== country);
-    writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
-    return res.data;
-  }
-
   const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-  const idx = all.findIndex((o) => o.id === scopedOrder.id && o.sheetCountry === country);
+  const idx = all.findIndex(
+    (o) =>
+      o.sheetCountry === country &&
+      (o.id === scopedOrder.id ||
+        (Number(o.sNo) === Number(scopedOrder.sNo) && o.orderId === scopedOrder.orderId))
+  );
   const updatedAll = idx >= 0
     ? all.map((o, i) => (i === idx ? scopedOrder : o))
     : [...all, scopedOrder];
   writeStorage(STORAGE_KEYS.ORDERS, updatedAll);
-  return updatedAll.filter((o) => o.sheetCountry === country);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      const res = await callGas<{ ok: boolean; data: OrderRow[] }>('saveOrder', {
+        country,
+        payload: scopedOrder,
+      });
+      if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+        const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+        const otherCountries = latest.filter((o) => o.sheetCountry !== country);
+        writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
+      }
+    });
+  }
+
+  return updatedAll
+    .filter((o) => o.sheetCountry === country)
+    .sort((a, b) => Number(a.sNo) - Number(b.sNo));
 }
 
 export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]): Promise<OrderRow[]> {
@@ -304,33 +382,14 @@ export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]):
     sheetCountry: country,
   }));
 
-  if (getSavedScriptUrl()) {
-    try {
-      const res = await callGas<{ ok: boolean; data: OrderRow[] }>('saveOrdersBatch', {
-        country,
-        payload: scopedList,
-      });
-      const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-      const otherCountries = all.filter((o) => o.sheetCountry !== country);
-      writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
-      return res.data;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('Unknown POST action')) {
-        let latestOrders: OrderRow[] = [];
-        for (const item of scopedList) {
-          latestOrders = await saveOrder(country, item);
-        }
-        return latestOrders.sort((a, b) => Number(a.sNo) - Number(b.sNo));
-      }
-      throw err;
-    }
-  }
-
   const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
   let updatedAll = [...all];
   for (const item of scopedList) {
-    const idx = updatedAll.findIndex((o) => o.id === item.id && o.sheetCountry === country);
+    const idx = updatedAll.findIndex(
+      (o) =>
+        o.sheetCountry === country &&
+        (o.id === item.id || (Number(o.sNo) === Number(item.sNo) && o.orderId === item.orderId))
+    );
     if (idx >= 0) {
       updatedAll = updatedAll.map((o, i) => (i === idx ? item : o));
     } else {
@@ -338,6 +397,35 @@ export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]):
     }
   }
   writeStorage(STORAGE_KEYS.ORDERS, updatedAll);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: OrderRow[] }>('saveOrdersBatch', {
+          country,
+          payload: scopedList,
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+          const otherCountries = latest.filter((o) => o.sheetCountry !== country);
+          writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          for (const item of scopedList) {
+            await callGas<{ ok: boolean; data: OrderRow[] }>('saveOrder', {
+              country,
+              payload: item,
+            });
+          }
+          return;
+        }
+        throw err;
+      }
+    });
+  }
+
   return updatedAll
     .filter((o) => o.sheetCountry === country)
     .sort((a, b) => Number(a.sNo) - Number(b.sNo));
@@ -479,21 +567,33 @@ export function addSourceOption(value: string): string[] {
 }
 
 export async function deleteOrder(country: Country, order: OrderRow): Promise<OrderRow[]> {
+  const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+  const updatedAll = all.filter(
+    (o) =>
+      !(
+        o.sheetCountry === country &&
+        (o.id === order.id || (Number(o.sNo) === Number(order.sNo) && o.orderId === order.orderId))
+      )
+  );
+  writeStorage(STORAGE_KEYS.ORDERS, updatedAll);
+
   if (getSavedScriptUrl()) {
-    const res = await callGas<{ ok: boolean; data: OrderRow[] }>('deleteOrder', {
-      country,
-      payload: { sNo: order.sNo, orderId: order.orderId },
+    enqueueGasWrite(async () => {
+      const res = await callGas<{ ok: boolean; data: OrderRow[] }>('deleteOrder', {
+        country,
+        payload: { sNo: order.sNo, orderId: order.orderId },
+      });
+      if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+        const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+        const otherCountries = latest.filter((o) => o.sheetCountry !== country);
+        writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
+      }
     });
-    const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-    const otherCountries = all.filter((o) => o.sheetCountry !== country);
-    writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
-    return res.data;
   }
 
-  const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-  const updatedAll = all.filter((o) => !(o.id === order.id && o.sheetCountry === country));
-  writeStorage(STORAGE_KEYS.ORDERS, updatedAll);
-  return updatedAll.filter((o) => o.sheetCountry === country);
+  return updatedAll
+    .filter((o) => o.sheetCountry === country)
+    .sort((a, b) => Number(a.sNo) - Number(b.sNo));
 }
 
 export function getCurrencyForCountry(country: Country): string {

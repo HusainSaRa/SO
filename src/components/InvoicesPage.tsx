@@ -9,7 +9,6 @@ import {
   OmanInvoiceEdits,
   saveInvoiceRecord,
   saveOmanInvoiceEdits,
-  saveOrdersBatch,
 } from '../services/sheetService';
 import { OmanInvoiceTemplate } from './OmanInvoiceTemplate';
 
@@ -74,7 +73,6 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   country,
   orders,
   selectedOrderId,
-  onOrdersUpdated,
 }) => {
   const [search, setSearch] = useState('');
   const [activeKey, setActiveKey] = useState<string>('');
@@ -188,58 +186,58 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     }
   };
 
-  const handleSaveAndPrint = async () => {
+  const handleSaveAndPrint = () => {
     if (!activeInvoice) return;
     setSavingPrint(true);
-    setSaveNotice(null);
-    try {
-      const updatedOrders = await saveOrdersBatch(country, activeInvoice.items);
-      onOrdersUpdated(updatedOrders);
+    setSaveNotice({ ok: true, text: 'Saving invoice to Google Sheet...' });
 
-      const addressWithNear =
-        country === 'OMAN' && omanEdits.nearAddress.trim()
-          ? `${activeInvoice.customerAddress}${activeInvoice.customerAddress ? ' | Near: ' : 'Near: '}${omanEdits.nearAddress.trim()}`
-          : activeInvoice.customerAddress;
+    const addressWithNear =
+      country === 'OMAN' && omanEdits.nearAddress.trim()
+        ? `${activeInvoice.customerAddress}${activeInvoice.customerAddress ? ' | Near: ' : 'Near: '}${omanEdits.nearAddress.trim()}`
+        : activeInvoice.customerAddress;
 
-      const invResult = await saveInvoiceRecord(country, {
-        sheetCountry: country,
-        invoiceNumber: activeInvoice.invoiceNumber,
-        orderId: activeInvoice.orderId,
-        dateOfInvoice: activeInvoice.dateOfInvoice,
-        mobileNumber: activeInvoice.mobileNumber,
-        customerName: activeInvoice.customerName,
-        customerAddress: addressWithNear,
-        customerCountry: activeInvoice.customerCountry,
-        customerEmailId: activeInvoice.customerEmailId,
-        salesExecutive: activeInvoice.salesExecutive,
-        paymentMode: activeInvoice.paymentMode,
-        deliveryFrom: activeInvoice.deliveryBy || country,
-        totalQty: activeInvoice.totalQty,
-        grossBeforeDiscount: Number(activeInvoice.grossBeforeDiscount.toFixed(3)),
-        discountTotal: Number(activeInvoice.discountTotal.toFixed(3)),
-        taxableTotal: Number(activeInvoice.taxableTotal.toFixed(3)),
-        vatTotal: Number(activeInvoice.vatTotal.toFixed(3)),
-        shippingType: activeInvoice.shippingType,
-        shippingCharges: Number(activeInvoice.shippingCharges.toFixed(3)),
-        grandTotal: Number(activeInvoice.grandTotal.toFixed(3)),
-        hdposSaleStatus: activeInvoice.hdposSaleStatus || 'Invoiced',
+    saveInvoiceRecord(country, {
+      sheetCountry: country,
+      invoiceNumber: activeInvoice.invoiceNumber,
+      orderId: activeInvoice.orderId,
+      dateOfInvoice: activeInvoice.dateOfInvoice,
+      mobileNumber: activeInvoice.mobileNumber,
+      customerName: activeInvoice.customerName,
+      customerAddress: addressWithNear,
+      customerCountry: activeInvoice.customerCountry,
+      customerEmailId: activeInvoice.customerEmailId,
+      salesExecutive: activeInvoice.salesExecutive,
+      paymentMode: activeInvoice.paymentMode,
+      deliveryFrom: activeInvoice.deliveryBy || country,
+      totalQty: activeInvoice.totalQty,
+      grossBeforeDiscount: Number(activeInvoice.grossBeforeDiscount.toFixed(3)),
+      discountTotal: Number(activeInvoice.discountTotal.toFixed(3)),
+      taxableTotal: Number(activeInvoice.taxableTotal.toFixed(3)),
+      vatTotal: Number(activeInvoice.vatTotal.toFixed(3)),
+      shippingType: activeInvoice.shippingType,
+      shippingCharges: Number(activeInvoice.shippingCharges.toFixed(3)),
+      grandTotal: Number(activeInvoice.grandTotal.toFixed(3)),
+      hdposSaleStatus: activeInvoice.hdposSaleStatus || 'Invoiced',
+    })
+      .then((invResult) => {
+        setSaveNotice({
+          ok: invResult.savedToSheet,
+          text: invResult.message,
+        });
+      })
+      .catch((err) => {
+        setSaveNotice({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Unable to save to sheet.',
+        });
+      })
+      .finally(() => {
+        setSavingPrint(false);
       });
 
-      setSaveNotice({
-        ok: invResult.savedToSheet,
-        text: invResult.message,
-      });
-    } catch (err) {
-      setSaveNotice({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Unable to save to sheet before printing.',
-      });
-    } finally {
-      setSavingPrint(false);
-      setTimeout(() => {
-        window.print();
-      }, 100);
-    }
+    setTimeout(() => {
+      window.print();
+    }, 40);
   };
 
   if (orders.length === 0) {
@@ -259,7 +257,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   const fillerCount = activeInvoice ? Math.max(0, minRows - activeInvoice.items.length) : 0;
 
   return (
-    <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 print:block">
       {/* Invoice Selector List */}
       <aside className="no-print xl:col-span-3 rounded-lg border border-slate-200 bg-white flex flex-col max-h-[calc(100vh-10rem)]">
         <div className="border-b border-slate-700 bg-slate-800 px-4 py-3 text-white rounded-t-lg">
@@ -321,9 +319,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
       </aside>
 
       {/* Sara Plaza Tax Invoice Template */}
-      <div className="xl:col-span-9">
+      <div className="xl:col-span-9 print:w-full">
         {activeInvoice ? (
-          <div className="space-y-3">
+          <div className="space-y-3 print:space-y-0">
             {/* Invoice Action & One-Time Setup Bar */}
             <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
@@ -358,7 +356,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto print:overflow-visible">
               {country === 'OMAN' ? (
                 <OmanInvoiceTemplate
                   invoice={activeInvoice}
@@ -367,7 +365,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                   onChangeEdits={handleOmanEditsChange}
                 />
               ) : (
-                <article className="min-w-[940px] border border-[#0b274d] bg-white text-[#0b274d] shadow-sm flex">
+                <article className="invoice-print-sheet min-w-[940px] print:min-w-0 print:w-full border border-[#0b274d] bg-white text-[#0b274d] shadow-sm flex">
                 {/* LEFT DARK NAVY SIDEBAR */}
                 <div className="w-[188px] shrink-0 bg-[#02193c] text-white flex flex-col justify-between border-r border-[#0b274d]">
                   <div>
@@ -491,7 +489,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                 </div>
 
                 {/* RIGHT INVOICE DOCUMENT CANVAS */}
-                <div className="flex-1 p-4 flex flex-col justify-between bg-white">
+                <div className="flex-1 p-4 print:p-3 flex flex-col justify-between bg-white">
                   <div>
                     <div className="text-center">
                       <h3 className="text-[12px] font-bold tracking-wider text-[#0b274d] font-serif">
@@ -587,7 +585,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                     </div>
 
                     {/* Line Items Table (Mint Green Header + Arabic Subheader) */}
-                    <div className="mt-5">
+                    <div className="mt-5 print:mt-3">
                       <table className="w-full border-collapse border border-[#1e4b3c] text-[11px]">
                         <thead>
                           <tr className="bg-[#b6e2c6] text-[#0b274d] font-bold text-center leading-tight">
@@ -708,7 +706,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                           })}
 
                           {Array.from({ length: fillerCount }).map((_, idx) => (
-                            <tr key={`empty_${idx}`} className="h-[19px]">
+                            <tr key={`empty_${idx}`} className="h-[19px] print:h-[16px]">
                               {Array.from({ length: 13 }).map((__, colIdx) => (
                                 <td
                                   key={colIdx}
@@ -739,7 +737,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                   </div>
 
                   {/* Bottom Summary Section */}
-                  <div className="mt-5 grid grid-cols-12 gap-5 items-start">
+                  <div className="mt-5 print:mt-3 grid grid-cols-12 gap-5 items-start">
                     {/* Left: VAT Details + Return Policy */}
                     <div className="col-span-5">
                       <p className="text-center text-[10.5px] font-bold text-[#c00000] tabular-nums">

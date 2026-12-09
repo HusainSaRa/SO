@@ -77,7 +77,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
   };
 
   return (
-    <article className="min-w-[940px] border border-[#2c5270] bg-white text-[#0a0a0a] shadow-sm">
+    <article className="invoice-print-sheet min-w-[940px] print:min-w-0 print:w-full border border-[#2c5270] bg-white text-[#0a0a0a] shadow-sm">
       {/* Top Banner: NAQIYA FASHION TRADING LLC + Sara Logo */}
       <div className="flex items-stretch border-b border-[#2c5270]">
         <div
@@ -278,7 +278,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
           })}
 
           {Array.from({ length: fillerCount }).map((_, idx) => (
-            <tr key={`oman_empty_${idx}`} className="h-[24px] border-b border-dashed border-[#4c7185]">
+            <tr key={`oman_empty_${idx}`} className="h-[24px] print:h-[19px] border-b border-dashed border-[#4c7185]">
               <td className="border-r border-dashed border-[#4c7185]" />
               <td className="border-r border-dashed border-[#4c7185]" />
               <td className="border-r border-dashed border-[#4c7185]" />
