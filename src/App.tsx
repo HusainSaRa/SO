@@ -8,6 +8,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  Receipt,
   RefreshCw,
   Table2,
   X,
@@ -26,6 +27,7 @@ import {
 import { CredentialsPage } from './components/CredentialsPage';
 import { DataPage } from './components/DataPage';
 import { InvoicesPage } from './components/InvoicesPage';
+import { CommercialInvoicePage } from './components/CommercialInvoicePage';
 import { ReportsPage } from './components/ReportsPage';
 import { AppsScriptModal } from './components/AppsScriptModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -121,6 +123,10 @@ export default function App() {
       setErrorBanner('Sign in with a UAE or OMAN credential first to open Data, Invoices, or Reports.');
       return;
     }
+    if (target === 'commercial' && session?.country !== 'UAE') {
+      setPage('data');
+      return;
+    }
     setErrorBanner('');
     setPage(target);
   };
@@ -137,6 +143,9 @@ export default function App() {
     { id: 'credentials', label: 'Credentials', icon: <KeyRound className="h-4 w-4" /> },
     { id: 'data', label: 'Data', icon: <Table2 className="h-4 w-4" />, locked: !session },
     { id: 'invoices', label: 'Invoices', icon: <FileText className="h-4 w-4" />, locked: !session },
+    ...(session?.country === 'UAE'
+      ? [{ id: 'commercial' as AppPage, label: 'Commercial Invoice', icon: <Receipt className="h-4 w-4" />, locked: !session }]
+      : []),
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, locked: !session },
   ];
 
@@ -147,7 +156,9 @@ export default function App() {
         ? `${session?.country || ''} Data`
         : page === 'invoices'
           ? `${session?.country || ''} Invoices`
-          : `${session?.country || ''} Reports`;
+          : page === 'commercial'
+            ? 'UAE Commercial Invoice'
+            : `${session?.country || ''} Reports`;
 
   if (!session) {
     return (
@@ -433,6 +444,10 @@ export default function App() {
               selectedOrderId={selectedInvoiceOrderId}
               onOrdersUpdated={setOrders}
             />
+          )}
+
+          {page === 'commercial' && session?.country === 'UAE' && (
+            <CommercialInvoicePage orders={orders} />
           )}
 
           {page === 'reports' && session && (

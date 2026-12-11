@@ -25,6 +25,7 @@ const SHEET_REPORT_YEAR_CMP = 'Report_Year_Comparison';
 const SHEET_REPORT_SOURCE = 'Report_Source';
 const SHEET_REPORT_CUST_TYPE = 'Report_Customer_Type';
 const SHEET_REPORT_SHIP_TYPE = 'Report_Shipping_Type';
+const SHEET_UAE_COMMERCIAL_INVOICES = 'UAE_Commercial_Invoices';
 const SHEET_BRAND_SETTINGS = 'BrandSettings';
 
 const CREDENTIAL_HEADERS = [
@@ -105,6 +106,30 @@ const REPORT_YEAR_CMP_HEADERS = ['REGION', 'MONTH', 'YEAR', 'QTY SOLD', 'SALES A
 const REPORT_SOURCE_HEADERS = ['REGION', 'SOURCE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL AMOUNT', 'AVERAGE PER INVOICE', 'AVERAGE PER PIECE PRICE', 'AVERAGE QTY PER INVOICE'];
 const REPORT_CUST_TYPE_HEADERS = ['REGION', 'CUSTOMER TYPE', 'CUSTOMER COUNT', 'ORDERS COUNT', 'TOTAL SOLD QTY', 'TOTAL AMOUNT', 'ASP', 'CUSTOMER SHARES %'];
 const REPORT_SHIP_TYPE_HEADERS = ['REGION', 'SHIPPING TYPE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AFTER SHIPPING'];
+const COMMERCIAL_INVOICE_HEADERS = [
+  'INVOICE NO',
+  'INVOICE DATE',
+  'CUSTOMER NAME',
+  'ADDRESS',
+  'COUNTRY',
+  'MOBILE NUMBER',
+  'MODE OF SHIPMENT',
+  'PURPOSE OF SENDING',
+  'ITEMS SUMMARY',
+  'TOTAL PCS',
+  'SUB TOTAL (AED)',
+  'VAT (5%)',
+  'GRAND TOTAL (AED)',
+  'NET WEIGHT (KG)',
+  'GROSS WEIGHT (KG)',
+  'AMOUNT IN WORDS',
+  'SAVED AT',
+  'ITEMS JSON',
+  'AWB',
+  'LENGTH',
+  'WIDTH',
+  'HEIGHT',
+];
 const BRAND_HEADERS = ['KEY', 'VALUE'];
 
 function ensureSheets_() {
@@ -116,6 +141,7 @@ function ensureSheets_() {
   initSheet_(ss, SHEET_OMAN_DATA, DATA_HEADERS);
   initSheet_(ss, SHEET_UAE_INVOICES, INVOICE_HEADERS);
   initSheet_(ss, SHEET_OMAN_INVOICES, INVOICE_HEADERS);
+  getCommercialSheet_(ss);
   initSheet_(ss, SHEET_REPORT_CUSTOMER, REPORT_CUSTOMER_HEADERS);
   initSheet_(ss, SHEET_REPORT_YEAR, REPORT_YEAR_HEADERS);
   initSheet_(ss, SHEET_REPORT_COUNTRY, REPORT_COUNTRY_HEADERS);
@@ -258,6 +284,12 @@ function doPost(e) {
         const data = rebuildAllReports_(ss);
         return jsonResponse_({ ok: true, data: data });
       }
+
+      case 'getCommercialInvoices':
+        return jsonResponse_({ ok: true, data: readCommercialInvoices_(ss) });
+
+      case 'saveCommercialInvoice':
+        return jsonResponse_({ ok: true, data: saveCommercialInvoice_(ss, body.payload) });
 
       case 'getBrandAssets':
         return jsonResponse_({ ok: true, data: readBrandAssets_(ss) });
@@ -945,5 +977,117 @@ function saveBrandAsset_(ss, payload) {
   }
   return readBrandAssets_(ss);
 }
+
+function getCommercialSheet_(ss) {
+  const sheet = ss.getSheetByName(SHEET_UAE_COMMERCIAL_INVOICES) || initSheet_(ss, SHEET_UAE_COMMERCIAL_INVOICES, COMMERCIAL_INVOICE_HEADERS);
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
+  for (var i = 0; i < COMMERCIAL_INVOICE_HEADERS.length; i++) {
+    if (headerRow.length <= i || !headerRow[i]) {
+      const cell = sheet.getRange(1, i + 1);
+      cell.setValue(COMMERCIAL_INVOICE_HEADERS[i]);
+      cell.setFontWeight('bold');
+      cell.setBackground('#0F172A');
+      cell.setFontColor('#FFFFFF');
+    }
+  }
+  return sheet;
+}
+
+function readCommercialInvoices_(ss) {
+  const sheet = getCommercialSheet_(ss);
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  return rows.slice(1).filter(r => r[0] !== '').map((r, idx) => {
+    let parsedItems = [];
+    try {
+      parsedItems = r[17] ? JSON.parse(String(r[17])) : [];
+    } catch (e) {
+      parsedItems = [];
+    }
+    const vatAmt = Number(r[11]) || 0;
+    return {
+      id: 'comm_' + (idx + 1) + '_' + String(r[0] || ''),
+      invoiceNumber: String(r[0] || ''),
+      invoiceDate: formatDateValue_(r[1]),
+      customerName: String(r[2] || ''),
+      customerAddress: String(r[3] || ''),
+      customerCountry: String(r[4] || ''),
+      mobileNumber: String(r[5] || ''),
+      modeOfShipment: String(r[6] || 'By Road'),
+      purposeOfSending: String(r[7] || 'Online Purchase'),
+      applyVat: vatAmt > 0,
+      items: Array.isArray(parsedItems) ? parsedItems : [],
+      totalPcs: Number(r[9]) || 0,
+      subTotal: Number(r[10]) || 0,
+      vatAmount: vatAmt,
+      grandTotal: Number(r[12]) || 0,
+      totalNetWeight: Number(r[13]) || 0,
+      totalGrossWeight: Number(r[14]) || 0,
+      amountInWords: String(r[15] || ''),
+      savedAt: String(r[16] || ''),
+      awb: String(r[18] || ''),
+      length: String(r[19] || ''),
+      width: String(r[20] || ''),
+      height: String(r[21] || ''),
+    };
+  });
+}
+
+function saveCommercialInvoice_(ss, inv) {
+  const sheet = getCommercialSheet_(ss);
+  const rows = sheet.getDataRange().getValues();
+  const targetInvNo = String(inv.invoiceNumber || '').trim();
+  let targetRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim().toLowerCase() === targetInvNo.toLowerCase()) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  const itemsList = Array.isArray(inv.items) ? inv.items : [];
+  const summary = itemsList
+    .filter(function(item) { return !item.hidden && Number(item.pcs) > 0; })
+    .map(function(item) {
+      return item.description + ' (' + item.pcs + ' x ' + item.price + ' = ' + Number(item.amount || 0).toFixed(2) + ' AED)';
+    })
+    .join(' | ');
+
+  const savedAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  const rowValues = [
+    targetInvNo,
+    String(inv.invoiceDate || ''),
+    String(inv.customerName || ''),
+    String(inv.customerAddress || ''),
+    String(inv.customerCountry || ''),
+    String(inv.mobileNumber || ''),
+    String(inv.modeOfShipment || 'By Road'),
+    String(inv.purposeOfSending || 'Online Purchase'),
+    summary,
+    Number(inv.totalPcs) || 0,
+    Number(inv.subTotal) || 0,
+    Number(inv.vatAmount) || 0,
+    Number(inv.grandTotal) || 0,
+    Number(inv.totalNetWeight) || 0,
+    Number(inv.totalGrossWeight) || 0,
+    String(inv.amountInWords || ''),
+    savedAt,
+    JSON.stringify(itemsList),
+    String(inv.awb || '').trim(),
+    String(inv.length || '').trim(),
+    String(inv.width || '').trim(),
+    String(inv.height || '').trim(),
+  ];
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, COMMERCIAL_INVOICE_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+  return { saved: true, sheetName: SHEET_UAE_COMMERCIAL_INVOICES, invoiceNumber: targetInvNo };
+}
+
 
 

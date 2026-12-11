@@ -26,6 +26,11 @@
   margin: 5mm;
 }
 
+@page portraitA4 {
+  size: A4 portrait;
+  margin: 6mm;
+}
+
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
@@ -53,5 +58,15 @@
     break-inside: avoid;
     page-break-inside: avoid;
     zoom: 0.9;
+  }
+  .commercial-print-sheet {
+    page: portraitA4;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    zoom: 0.86;
   }
 }

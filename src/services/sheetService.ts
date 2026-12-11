@@ -1,4 +1,12 @@
-import { Country, Credential, Customer, InvoiceRecord, OrderRow, SessionUser } from '../types';
+import {
+  CommercialInvoiceRecord,
+  Country,
+  Credential,
+  Customer,
+  InvoiceRecord,
+  OrderRow,
+  SessionUser,
+} from '../types';
 
 const STORAGE_KEYS = {
   SCRIPT_URL: 'gulfsheet_gas_url',
@@ -6,6 +14,7 @@ const STORAGE_KEYS = {
   CUSTOMERS: 'gulfsheet_customers',
   ORDERS: 'gulfsheet_orders',
   INVOICES: 'gulfsheet_invoices',
+  COMMERCIAL_INVOICES: 'gulfsheet_commercial_invoices',
   SESSION: 'gulfsheet_session',
   COUNTRY_OPTIONS: 'gulfsheet_country_options',
   SOURCE_OPTIONS: 'gulfsheet_source_options',
@@ -698,4 +707,73 @@ export function saveOmanInvoiceEdits(orderKey: string, edits: OmanInvoiceEdits):
   all[orderKey] = edits;
   writeStorage(STORAGE_KEYS.OMAN_INVOICE_DRAFTS, all);
 }
+
+export async function fetchCommercialInvoices(): Promise<CommercialInvoiceRecord[]> {
+  if (getSavedScriptUrl()) {
+    try {
+      const res = await callGas<{ ok: boolean; data: CommercialInvoiceRecord[] }>('getCommercialInvoices');
+      if (Array.isArray(res.data)) {
+        writeStorage(STORAGE_KEYS.COMMERCIAL_INVOICES, res.data);
+        return res.data;
+      }
+    } catch {
+      // Fallback to local storage if Code.gs hasn't been redeployed yet
+    }
+  }
+  return readStorage<CommercialInvoiceRecord[]>(STORAGE_KEYS.COMMERCIAL_INVOICES, []);
+}
+
+export async function saveCommercialInvoice(
+  record: CommercialInvoiceRecord
+): Promise<{
+  records: CommercialInvoiceRecord[];
+  savedToSheet: boolean;
+  needsRedeploy?: boolean;
+  message: string;
+}> {
+  const existing = readStorage<CommercialInvoiceRecord[]>(STORAGE_KEYS.COMMERCIAL_INVOICES, []);
+  const cleanNo = record.invoiceNumber.trim().toLowerCase();
+  const idx = existing.findIndex((r) => r.invoiceNumber.trim().toLowerCase() === cleanNo);
+  const updated =
+    idx >= 0
+      ? existing.map((r, i) => (i === idx ? record : r))
+      : [record, ...existing];
+  writeStorage(STORAGE_KEYS.COMMERCIAL_INVOICES, updated);
+
+  if (!getSavedScriptUrl()) {
+    return {
+      records: updated,
+      savedToSheet: false,
+      message: 'Saved locally only. Connect Google Script URL to save into Google Sheets.',
+    };
+  }
+
+  try {
+    const res = await callGas<{ ok: boolean; data?: { sheetName?: string } }>('saveCommercialInvoice', {
+      payload: record,
+    });
+    const sheetName = res.data?.sheetName || 'UAE_Commercial_Invoices';
+    return {
+      records: updated,
+      savedToSheet: true,
+      message: `Saved to Google Sheet tab "${sheetName}".`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to save commercial invoice to Google Sheet.';
+    if (msg.includes('Unknown POST action')) {
+      return {
+        records: updated,
+        savedToSheet: false,
+        needsRedeploy: true,
+        message: 'Saved locally. Update Code.gs (New Version) in Apps Script to create "UAE_Commercial_Invoices" tab.',
+      };
+    }
+    return {
+      records: updated,
+      savedToSheet: false,
+      message: msg,
+    };
+  }
+}
+
 

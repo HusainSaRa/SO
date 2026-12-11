@@ -52,7 +52,7 @@ export interface OrderRow {
   deliveryBy: string;
 }
 
-export type AppPage = 'credentials' | 'data' | 'invoices' | 'reports';
+export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'reports';
 
 export interface SessionUser {
   userName: string;
@@ -88,4 +88,44 @@ export interface InvoiceRecord {
   shippingCharges: number;
   grandTotal: number;
   hdposSaleStatus: string;
+}
+
+export interface CommercialInvoiceItem {
+  id: string;
+  description: string;
+  countryOfOrigin: string;
+  hsCode: string;
+  uom: string;
+  pcs: number;
+  price: number;
+  amount: number;
+  netWeight: number;
+  grossWeight: number;
+  hidden: boolean;
+}
+
+export interface CommercialInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  customerName: string;
+  customerAddress: string;
+  customerCountry: string;
+  mobileNumber: string;
+  modeOfShipment: string;
+  purposeOfSending: string;
+  applyVat: boolean;
+  items: CommercialInvoiceItem[];
+  totalPcs: number;
+  subTotal: number;
+  vatAmount: number;
+  grandTotal: number;
+  totalNetWeight: number;
+  totalGrossWeight: number;
+  amountInWords: string;
+  awb: string;
+  length: string;
+  width: string;
+  height: string;
+  savedAt: string;
 }
