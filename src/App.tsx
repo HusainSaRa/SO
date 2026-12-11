@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   FileSpreadsheet,
@@ -13,7 +13,7 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { AppPage, Credential, Customer, OrderRow, SessionUser } from './types';
+import { AppPage, Country, Credential, Customer, OrderRow, SessionUser } from './types';
 import {
   clearLastSyncError,
   fetchCredentials,
@@ -31,6 +31,7 @@ import { CommercialInvoicePage } from './components/CommercialInvoicePage';
 import { ReportsPage } from './components/ReportsPage';
 import { AppsScriptModal } from './components/AppsScriptModal';
 import { LoginScreen } from './components/LoginScreen';
+import { SplashOverlay, SplashState } from './components/SplashOverlay';
 
 export default function App() {
   const [page, setPage] = useState<AppPage>('credentials');
@@ -49,6 +50,41 @@ export default function App() {
   const [triggerNewRowCount, setTriggerNewRowCount] = useState(0);
   const [isGasConnected, setIsGasConnected] = useState<boolean>(() => Boolean(getSavedScriptUrl()));
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [splash, setSplash] = useState<SplashState | null>(() => {
+    const initial = getSavedSession();
+    return {
+      mode: 'welcome',
+      userName: initial?.userName,
+      country: initial?.country,
+    };
+  });
+  const splashTimerRef = useRef<number | null>(null);
+
+  const triggerSplash = useCallback(
+    (mode: 'welcome' | 'goodbye', durationMs: number, userName?: string, country?: Country) => {
+      if (splashTimerRef.current) {
+        window.clearTimeout(splashTimerRef.current);
+      }
+      setSplash({ mode, userName, country });
+      splashTimerRef.current = window.setTimeout(() => {
+        setSplash(null);
+        splashTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    splashTimerRef.current = window.setTimeout(() => {
+      setSplash(null);
+      splashTimerRef.current = null;
+    }, 2000);
+    return () => {
+      if (splashTimerRef.current) {
+        window.clearTimeout(splashTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return subscribeSyncStatus((status) => {
@@ -106,14 +142,17 @@ export default function App() {
     setSession(user);
     setSelectedInvoiceOrderId(null);
     setPage('data');
+    triggerSplash('welcome', 2000, user.userName, user.country);
   };
 
   const handleLogout = () => {
+    const leavingUser = session;
     saveSession(null);
     setSession(null);
     setOrders([]);
     setCustomers([]);
     setPage('credentials');
+    triggerSplash('goodbye', 1000, leavingUser?.userName, leavingUser?.country);
   };
 
   const handleNavigate = (target: AppPage) => {
@@ -163,6 +202,7 @@ export default function App() {
   if (!session) {
     return (
       <>
+        <SplashOverlay splash={splash} />
         <LoginScreen
           credentials={credentials}
           loadingCreds={loadingCreds}
@@ -461,6 +501,7 @@ export default function App() {
         onClose={() => setScriptModalOpen(false)}
         onConnectionChanged={handleRefreshAll}
       />
+      <SplashOverlay splash={splash} />
     </div>
   );
 }
