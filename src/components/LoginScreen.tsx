@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, FileSpreadsheet, LogIn, Plus } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, FileSpreadsheet, LogIn, Plus } from 'lucide-react';
 import { Country, Credential, SessionUser } from '../types';
 import { authenticateUser, saveCredential } from '../services/sheetService';
 
@@ -115,7 +115,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           >
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-700">COUNTRY</span>
-              <div className="grid grid-cols-2 rounded-md bg-slate-100 p-1">
+              <div className="grid grid-cols-2 gap-1 rounded-md border border-slate-200 bg-slate-100 p-1">
                 {(['UAE', 'OMAN'] as Country[]).map((c) => (
                   <button
                     key={c}
@@ -124,13 +124,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       setCountry(c);
                       setError('');
                     }}
-                    className={`rounded py-2 text-xs font-semibold transition-colors ${
+                    className={`inline-flex items-center justify-center gap-1.5 rounded py-2 text-xs font-bold transition-colors ${
                       country === c
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-700'
+                        : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                     }`}
                   >
-                    {c}
+                    {country === c && <CheckCircle2 className="h-3.5 w-3.5" />}
+                    <span>{c}</span>
                   </button>
                 ))}
               </div>
