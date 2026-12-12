@@ -13,6 +13,8 @@ export interface OmanInvoiceData {
   paymentMode: string;
   items: OrderRow[];
   totalQty: number;
+  grossBeforeDiscount: number;
+  discountTotal: number;
   netItemsTotal: number;
   shippingCharges: number;
   grandTotal: number;
@@ -46,8 +48,16 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
   edits,
   onChangeEdits,
 }) => {
-  const minRows = 13;
+  const minRows = 12;
   const fillerCount = Math.max(0, minRows - invoice.items.length);
+
+  const subTotalBeforeDiscount =
+    invoice.grossBeforeDiscount > 0 ? invoice.grossBeforeDiscount : invoice.netItemsTotal;
+  const discountAmount = Number(invoice.discountTotal) || 0;
+  const computedGrandTotal = Math.max(
+    0,
+    subTotalBeforeDiscount + (Number(invoice.shippingCharges) || 0) - discountAmount
+  );
 
   const handleNearAddressChange = (value: string) => {
     onChangeEdits({
@@ -226,9 +236,8 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
         </thead>
         <tbody>
           {invoice.items.map((item, idx) => {
-            const linePrice =
-              Number(item.afterDiscountPrice) ||
-              (Number(item.qty) || 0) * (Number(item.price) || 0);
+            const grossLine = (Number(item.qty) || 0) * (Number(item.price) || 0);
+            const linePrice = grossLine > 0 ? grossLine : Number(item.afterDiscountPrice) || 0;
 
             return (
               <tr
@@ -290,7 +299,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
             </tr>
           ))}
 
-          {/* Sub Total Row */}
+          {/* Sub Total Row (Before Discount) */}
           <tr className="border-b border-dashed border-[#4c7185] text-[13px] font-bold text-[#0a0a0a]">
             <td className="border-r border-dashed border-[#4c7185] py-1" />
             <td className="border-r border-dashed border-[#4c7185] py-1" />
@@ -302,7 +311,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
               Sub Total
             </td>
             <td className="py-1 px-2 text-center font-extrabold tabular-nums">
-              {formatOmr(invoice.netItemsTotal)}
+              {formatOmr(subTotalBeforeDiscount)}
             </td>
           </tr>
 
@@ -322,6 +331,22 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
             </td>
           </tr>
 
+          {/* Discount Row */}
+          <tr className="border-b border-dashed border-[#4c7185] text-[13px] font-bold text-[#0a0a0a]">
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1" />
+            <td className="border-r border-dashed border-[#4c7185] py-1 text-center font-bold">
+              DISCOUNT
+            </td>
+            <td className="py-1 px-2 text-center font-extrabold tabular-nums">
+              {discountAmount > 0 ? formatOmr(discountAmount) : formatOmr(0)}
+            </td>
+          </tr>
+
           {/* Grand Total Row (with Total QTY in red) */}
           <tr className="border-b border-dashed border-[#4c7185] text-[13px] font-bold text-[#0a0a0a]">
             <td className="border-r border-dashed border-[#4c7185] py-1" />
@@ -336,7 +361,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
               Grand Total
             </td>
             <td className="py-1 px-2 text-center font-extrabold tabular-nums">
-              {formatOmr(invoice.grandTotal)}
+              {formatOmr(computedGrandTotal)}
             </td>
           </tr>
 
@@ -361,7 +386,7 @@ export const OmanInvoiceTemplate: React.FC<OmanInvoiceTemplateProps> = ({
             <td className="border-r border-dashed border-[#4c7185]" />
             <td className="border-r border-dashed border-[#4c7185]" />
             <td className="px-2 text-center text-[13.5px] font-extrabold text-[#0a0a0a] tabular-nums">
-              {formatOmr(invoice.grandTotal)}
+              {formatOmr(computedGrandTotal)}
             </td>
           </tr>
         </tbody>
