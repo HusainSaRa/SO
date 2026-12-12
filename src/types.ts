@@ -52,7 +52,7 @@ export interface OrderRow {
   deliveryBy: string;
 }
 
-export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'reports';
+export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'stock' | 'reports';
 
 export interface SessionUser {
   userName: string;
@@ -128,4 +128,16 @@ export interface CommercialInvoiceRecord {
   width: string;
   height: string;
   savedAt: string;
+}
+
+export interface StockItem {
+  id: string;
+  category: string;
+  barcode: string;
+  itemName: string;
+  modelNumber: string;
+  size: string;
+  rack: string;
+  shopQty: number;
+  updatedAt: string;
 }

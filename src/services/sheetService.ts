@@ -6,6 +6,7 @@ import {
   InvoiceRecord,
   OrderRow,
   SessionUser,
+  StockItem,
 } from '../types';
 
 const STORAGE_KEYS = {
@@ -15,6 +16,7 @@ const STORAGE_KEYS = {
   ORDERS: 'gulfsheet_orders',
   INVOICES: 'gulfsheet_invoices',
   COMMERCIAL_INVOICES: 'gulfsheet_commercial_invoices',
+  STOCK: 'gulfsheet_uae_stock',
   SESSION: 'gulfsheet_session',
   COUNTRY_OPTIONS: 'gulfsheet_country_options',
   SOURCE_OPTIONS: 'gulfsheet_source_options',
@@ -775,5 +777,110 @@ export async function saveCommercialInvoice(
     };
   }
 }
+
+export async function fetchStock(): Promise<StockItem[]> {
+  if (getSavedScriptUrl()) {
+    try {
+      const res = await callGas<{ ok: boolean; data: StockItem[] }>('getStock');
+      if (Array.isArray(res.data)) {
+        writeStorage(STORAGE_KEYS.STOCK, res.data);
+        return res.data;
+      }
+    } catch {
+      // Fallback to local storage if Code.gs hasn't been redeployed yet
+    }
+  }
+  return readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+}
+
+export function saveStockItem(item: StockItem & { saleQty?: number }): StockItem[] {
+  return saveStockBatch([item]);
+}
+
+export function saveStockBatch(items: Array<StockItem & { saleQty?: number }>): StockItem[] {
+  const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+  let updated = [...existing];
+
+  for (const incoming of items) {
+    const cleanBarcode = (incoming.barcode || '').trim().toLowerCase();
+    const cleanModel = (incoming.modelNumber || '').trim().toLowerCase();
+    const cleanSize = (incoming.size || '').trim().toLowerCase();
+
+    const idx = updated.findIndex(
+      (s) =>
+        (incoming.id && s.id === incoming.id) ||
+        (cleanBarcode && (s.barcode || '').trim().toLowerCase() === cleanBarcode) ||
+        (cleanModel &&
+          (s.modelNumber || '').trim().toLowerCase() === cleanModel &&
+          (s.size || '').trim().toLowerCase() === cleanSize)
+    );
+
+    const normalized: StockItem = {
+      id: idx >= 0 ? updated[idx].id : incoming.id || `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      category: (incoming.category || '').trim(),
+      barcode: (incoming.barcode || '').trim(),
+      itemName: (incoming.itemName || '').trim(),
+      modelNumber: (incoming.modelNumber || '').trim(),
+      size: (incoming.size || '').trim(),
+      rack: (incoming.rack || '').trim(),
+      shopQty: Number(incoming.shopQty) || 0,
+      updatedAt: incoming.updatedAt || new Date().toISOString(),
+    };
+
+    if (idx >= 0) {
+      updated = updated.map((s, i) => (i === idx ? normalized : s));
+    } else {
+      updated.push(normalized);
+    }
+  }
+
+  writeStorage(STORAGE_KEYS.STOCK, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: StockItem[] }>('saveStockBatch', {
+          payload: items,
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          writeStorage(STORAGE_KEYS.STOCK, res.data);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          throw new Error('Stock saved locally. Update Code.gs (New Version) in Apps Script to sync UAE_Stock tab.');
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updated;
+}
+
+export function deleteStockItem(id: string): StockItem[] {
+  const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+  const updated = existing.filter((s) => s.id !== id);
+  writeStorage(STORAGE_KEYS.STOCK, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        await callGas<{ ok: boolean; data: StockItem[] }>('deleteStockItem', {
+          payload: { id },
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          return;
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updated;
+}
+
 
 
