@@ -7,6 +7,8 @@ import {
   Link2,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Receipt,
   RefreshCw,
@@ -46,6 +48,7 @@ export default function App() {
 
   const [scriptModalOpen, setScriptModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedInvoiceOrderId, setSelectedInvoiceOrderId] = useState<string | null>(null);
   const [triggerNewRowCount, setTriggerNewRowCount] = useState(0);
   const [isGasConnected, setIsGasConnected] = useState<boolean>(() => Boolean(getSavedScriptUrl()));
@@ -223,12 +226,22 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
-        <div className="flex h-16 items-center px-5 border-b border-slate-800 bg-slate-900">
-          <span className="text-xl font-bold tracking-tight text-white whitespace-nowrap">
-            SARA PLAZA
-          </span>
-        </div>
+      {sidebarOpen && (
+        <aside className="no-print hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
+          <div className="flex h-16 items-center justify-between px-4 border-b border-slate-800 bg-slate-900">
+            <span className="text-lg font-bold tracking-tight text-white whitespace-nowrap">
+              SARA PLAZA
+            </span>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 hover:text-white whitespace-nowrap"
+              title="Hide Sidebar (Full Screen View)"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+              <span>Sidebar</span>
+            </button>
+          </div>
 
         <div className="flex-1 px-3 py-5 space-y-1">
           {navItems.map((item) => {
@@ -288,7 +301,8 @@ export default function App() {
             </button>
           )}
         </div>
-      </aside>
+        </aside>
+      )}
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
@@ -356,7 +370,11 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-60 print:pl-0 flex flex-col min-w-0">
+      <div
+        className={`flex-1 ${
+          sidebarOpen ? 'lg:pl-60' : 'lg:pl-0'
+        } print:pl-0 flex flex-col min-w-0`}
+      >
         {/* Top Bar (3-zone contract) */}
         <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-8 border-b border-slate-800 bg-slate-900 px-4 sm:px-6 text-white">
           {/* Zone 1: Page Breadcrumb / Title */}
@@ -364,10 +382,24 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-md p-2 text-slate-200 hover:bg-slate-800 lg:hidden"
-              aria-label="Open menu"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 lg:hidden"
+              aria-label="Open sidebar"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
+              <span>Sidebar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 shrink-0"
+              title={sidebarOpen ? 'Hide Sidebar (Full View)' : 'Show Sidebar'}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="h-4 w-4" />
+              ) : (
+                <PanelLeftOpen className="h-4 w-4" />
+              )}
+              <span>Sidebar</span>
             </button>
             <h1 className="text-lg font-bold tracking-tight text-white truncate whitespace-nowrap">
               {pageLabel}
@@ -426,7 +458,11 @@ export default function App() {
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 print:p-0 max-w-[1600px] print:max-w-none w-full mx-auto space-y-4 print:space-y-0">
+        <main
+          className={`flex-1 p-4 sm:p-6 print:p-0 ${
+            sidebarOpen ? 'max-w-[1600px]' : 'max-w-none'
+          } print:max-w-none w-full mx-auto space-y-4 print:space-y-0`}
+        >
           {errorBanner && (
             <div className="no-print flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
               <span>{errorBanner}</span>
