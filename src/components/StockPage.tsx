@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { OrderRow, StockItem, TransferRecord } from '../types';
-import { deleteStockItem, saveStockBatch, saveStockItem } from '../services/sheetService';
+import { deleteStockItem, saveStockBatchWithSync, saveStockItem } from '../services/sheetService';
 
 interface StockPageProps {
   orders: OrderRow[];
@@ -78,6 +78,7 @@ export const StockPage: React.FC<StockPageProps> = ({
   const [form, setForm] = useState<StockFormState>(emptyStockForm);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [showUntracked, setShowUntracked] = useState(false);
+  const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Live UAE sales aggregation by Model Number + Size (excludes Cancelled & Returned orders)
@@ -442,6 +443,9 @@ export const StockPage: React.FC<StockPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setImporting(true);
+    setNotice(null);
+
     try {
       const buffer = await file.arrayBuffer();
       const wb = XLSX.read(buffer, { type: 'array' });
@@ -451,8 +455,50 @@ export const StockPage: React.FC<StockPageProps> = ({
         return;
       }
 
-      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[firstSheetName], {
+      const sheet = wb.Sheets[firstSheetName];
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+      const headerKeywords = new Set([
+        'CATEGORY',
+        'CATEGROY',
+        'CAT',
+        'BARCODE',
+        'BARCODENO',
+        'ITEMNAME',
+        'ITEM',
+        'PRODUCTNAME',
+        'MODELNUMBER',
+        'MODELNO',
+        'MODEL',
+        'SIZE',
+        'HDPOSSIZE',
+        'RACK',
+        'SHOPQTY',
+        'QTY',
+        'QUANTITY',
+        'STOCKQTY',
+        'STOCK',
+        'BALANCE',
+      ]);
+
+      let headerRowIndex = 0;
+      let bestScore = -1;
+      for (let r = 0; r < Math.min(15, matrix.length); r++) {
+        const rowCells = Array.isArray(matrix[r]) ? matrix[r] : [];
+        let score = 0;
+        for (const cell of rowCells) {
+          if (headerKeywords.has(normalizeHeaderKey(String(cell || '')))) {
+            score += 1;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          headerRowIndex = r;
+        }
+      }
+
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
         defval: '',
+        range: headerRowIndex,
       });
 
       if (rawRows.length === 0) {
@@ -460,8 +506,26 @@ export const StockPage: React.FC<StockPageProps> = ({
         return;
       }
 
-      const parsedItems: Array<StockItem & { saleQty?: number; transferQty?: number }> = [];
+      const cleanBarToken = (val: string): string => {
+        const s = val.trim().toLowerCase();
+        if (!s || s === '0' || s === '-' || s === '--' || s === 'na' || s === 'n/a' || s === 'none' || s === 'null' || s === 'nil') {
+          return '';
+        }
+        return s;
+      };
+
+      const parseQtyVal = (rawVal: string): number => {
+        const cleaned = rawVal.replace(/,/g, '').trim();
+        if (!cleaned) return 0;
+        const n = Number(cleaned);
+        if (Number.isFinite(n)) return n;
+        const parsed = parseFloat(cleaned);
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+
+      const aggregatedMap = new Map<string, StockItem & { saleQty?: number; transferQty?: number }>();
       const nowIso = new Date().toISOString();
+      let validExcelRows = 0;
 
       for (let i = 0; i < rawRows.length; i++) {
         const raw = rawRows[i];
@@ -480,45 +544,80 @@ export const StockPage: React.FC<StockPageProps> = ({
           return '';
         };
 
-        const category = getField('CATEGORY', 'CATEGROY', 'CAT');
-        const barcode = getField('BARCODE', 'BARCODENO', 'CODE');
-        const itemName = getField('ITEMNAME', 'ITEM', 'PRODUCTNAME', 'DESCRIPTION');
-        const modelNumber = getField('MODELNUMBER', 'MODELNO', 'MODEL');
-        const size = getField('SIZE', 'HDPOSSIZE');
-        const rack = getField('RACK', 'RACKNO', 'LOCATION');
-        const shopQtyStr = getField('SHOPQTY', 'QTY', 'OPENINGQTY', 'STOCKQTY');
-        const shopQty = Number(shopQtyStr) || 0;
+        const category = getField('CATEGORY', 'CATEGROY', 'CAT', 'DEPT', 'DEPARTMENT', 'GROUP');
+        const barcode = getField('BARCODE', 'BARCODENO', 'BARCODEID', 'EAN', 'UPC', 'CODE', 'SKU');
+        const itemName = getField('ITEMNAME', 'ITEM', 'PRODUCTNAME', 'PRODUCT', 'DESCRIPTION', 'DESC', 'NAME');
+        const modelNumber = getField('MODELNUMBER', 'MODELNO', 'MODEL', 'STYLE', 'STYLENO', 'DESIGN', 'DESIGNNO', 'ARTICLENO');
+        const size = getField('SIZE', 'HDPOSSIZE', 'SIZES', 'SZ');
+        const rack = getField('RACK', 'RACKNO', 'LOCATION', 'BIN', 'SHELF');
+        const shopQtyStr = getField(
+          'SHOPQTY',
+          'QTY',
+          'QUANTITY',
+          'OPENINGQTY',
+          'STOCKQTY',
+          'STOCK',
+          'BALANCE',
+          'PHYSICALQTY',
+          'AVAILABLEQTY',
+          'CLOSINGQTY',
+          'PCS',
+          'TOTALQTY'
+        );
+        const shopQty = parseQtyVal(shopQtyStr);
 
-        if (!category && !barcode && !itemName && !modelNumber) continue;
+        if (!category && !barcode && !itemName && !modelNumber && !size) continue;
+        validExcelRows += 1;
 
-        const modelKey = norm(modelNumber);
-        const sizeKey = norm(size);
-        const saleQty = modelKey
-          ? sizeKey
-            ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-            : saleByModelTotal.get(modelKey) || 0
-          : 0;
-        const transferQty = modelKey
-          ? sizeKey
-            ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-            : transferByModelTotal.get(modelKey) || 0
-          : 0;
+        const barTok = cleanBarToken(barcode);
+        const modTok = modelNumber.trim().toLowerCase();
+        const sizeTok = size.trim().toLowerCase();
+        const rackTok = rack.trim().toLowerCase();
 
-        parsedItems.push({
-          id: `stk_imp_${Date.now()}_${i}`,
-          category,
-          barcode,
-          itemName,
-          modelNumber,
-          size,
-          rack,
-          shopQty,
-          updatedAt: nowIso,
-          saleQty,
-          transferQty,
-        });
+        const dedupKey = barTok
+          ? `BAR::${barTok}||MOD::${modTok}||SIZE::${sizeTok}`
+          : modTok
+            ? `MOD::${modTok}||SIZE::${sizeTok}||RACK::${rackTok}`
+            : `ITEM::${itemName.trim().toLowerCase()}||SIZE::${sizeTok}||RACK::${rackTok}||ROW::${i}`;
+
+        const existingAgg = aggregatedMap.get(dedupKey);
+        if (existingAgg) {
+          existingAgg.shopQty += shopQty;
+          if (!existingAgg.category && category) existingAgg.category = category;
+          if (!existingAgg.itemName && itemName) existingAgg.itemName = itemName;
+          if (!existingAgg.rack && rack) existingAgg.rack = rack;
+          if (!existingAgg.barcode && barcode) existingAgg.barcode = barcode;
+        } else {
+          const modelKey = norm(modelNumber);
+          const sizeKey = norm(size);
+          const saleQty = modelKey
+            ? sizeKey
+              ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
+              : saleByModelTotal.get(modelKey) || 0
+            : 0;
+          const transferQty = modelKey
+            ? sizeKey
+              ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
+              : transferByModelTotal.get(modelKey) || 0
+            : 0;
+
+          aggregatedMap.set(dedupKey, {
+            id: `stk_imp_${Date.now()}_${i}`,
+            category,
+            barcode,
+            itemName,
+            modelNumber,
+            size,
+            rack,
+            shopQty,
+            updatedAt: nowIso,
+            saleQty,
+            transferQty,
+          });
+        }
       }
 
+      const parsedItems = Array.from(aggregatedMap.values());
       if (parsedItems.length === 0) {
         setNotice({
           ok: false,
@@ -527,18 +626,26 @@ export const StockPage: React.FC<StockPageProps> = ({
         return;
       }
 
-      const next = saveStockBatch(parsedItems);
-      onStockUpdated(next);
-      setNotice({
-        ok: true,
-        text: `Imported ${parsedItems.length} stock item(s) from "${file.name}" & synced to Google Sheet.`,
-      });
+      const result = await saveStockBatchWithSync(parsedItems);
+      onStockUpdated(result.items);
+      if (result.syncedToSheet) {
+        setNotice({
+          ok: true,
+          text: `Imported ${validExcelRows} Excel row(s) (${result.addedCount} new, ${result.updatedCount} updated; Total Stock: ${result.items.length}) & synced to Google Sheet UAE_Stock.`,
+        });
+      } else {
+        setNotice({
+          ok: false,
+          text: `Imported ${validExcelRows} row(s) locally (${result.addedCount} new, ${result.updatedCount} updated), but Google Sheet sync issue: ${result.message || 'Check Apps Script'}`,
+        });
+      }
     } catch (err) {
       setNotice({
         ok: false,
         text: err instanceof Error ? err.message : 'Failed to read Excel file.',
       });
     } finally {
+      setImporting(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -676,11 +783,12 @@ export const StockPage: React.FC<StockPageProps> = ({
             </button>
             <button
               type="button"
+              disabled={importing}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Import Excel</span>
+              <span>{importing ? 'Importing & Syncing...' : 'Import Excel'}</span>
             </button>
             <button
               type="button"

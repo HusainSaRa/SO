@@ -57,7 +57,11 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 
 function writeStorage<T>(key: string, value: T): void {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore localStorage quota overflow so large imports still complete in memory & Google Sheet
+  }
 }
 
 const DEFAULT_SCRIPT_URL = (import.meta.env.VITE_GOOGLE_SCRIPT_URL || '').trim();
@@ -795,30 +799,73 @@ export async function fetchStock(): Promise<StockItem[]> {
   return readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
 }
 
-export function saveStockItem(item: StockItem & { saleQty?: number; transferQty?: number }): StockItem[] {
-  return saveStockBatch([item]);
+function cleanBarcodeToken(val: string | undefined | null): string {
+  const s = String(val || '').trim().toLowerCase();
+  if (!s || s === '0' || s === '-' || s === '--' || s === 'na' || s === 'n/a' || s === 'none' || s === 'null' || s === 'nil') {
+    return '';
+  }
+  return s;
 }
 
-export function saveStockBatch(items: Array<StockItem & { saleQty?: number; transferQty?: number }>): StockItem[] {
-  const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
-  let updated = [...existing];
+function mergeStockItemsLocal(
+  existing: StockItem[],
+  items: Array<StockItem & { saleQty?: number; transferQty?: number }>
+): { updated: StockItem[]; addedCount: number; updatedCount: number } {
+  const updated = [...existing];
+  const idxById = new Map<string, number>();
+  const idxByBarSize = new Map<string, number>();
+  const idxByModelSizeRack = new Map<string, number>();
 
-  for (const incoming of items) {
-    const cleanBarcode = (incoming.barcode || '').trim().toLowerCase();
-    const cleanModel = (incoming.modelNumber || '').trim().toLowerCase();
-    const cleanSize = (incoming.size || '').trim().toLowerCase();
+  const indexRow = (idx: number, row: StockItem) => {
+    const rId = (row.id || '').trim();
+    const rBar = cleanBarcodeToken(row.barcode);
+    const rMod = (row.modelNumber || '').trim().toLowerCase();
+    const rSize = (row.size || '').trim().toLowerCase();
+    const rRack = (row.rack || '').trim().toLowerCase();
+    if (rId) idxById.set(rId, idx);
+    if (rBar) idxByBarSize.set(`${rBar}||${rSize}`, idx);
+    if (rMod) idxByModelSizeRack.set(`${rMod}||${rSize}||${rRack}`, idx);
+  };
 
-    const idx = updated.findIndex(
-      (s) =>
-        (incoming.id && s.id === incoming.id) ||
-        (cleanBarcode && (s.barcode || '').trim().toLowerCase() === cleanBarcode) ||
-        (cleanModel &&
-          (s.modelNumber || '').trim().toLowerCase() === cleanModel &&
-          (s.size || '').trim().toLowerCase() === cleanSize)
-    );
+  for (let i = 0; i < updated.length; i++) {
+    indexRow(i, updated[i]);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (let k = 0; k < items.length; k++) {
+    const incoming = items[k];
+    const inId = (incoming.id || '').trim();
+    const inBar = cleanBarcodeToken(incoming.barcode);
+    const inMod = (incoming.modelNumber || '').trim().toLowerCase();
+    const inSize = (incoming.size || '').trim().toLowerCase();
+    const inRack = (incoming.rack || '').trim().toLowerCase();
+
+    let foundIdx = -1;
+    if (inId && idxById.has(inId)) {
+      foundIdx = idxById.get(inId)!;
+    } else if (inBar && idxByBarSize.has(`${inBar}||${inSize}`)) {
+      const candidateIdx = idxByBarSize.get(`${inBar}||${inSize}`)!;
+      const exMod = (updated[candidateIdx].modelNumber || '').trim().toLowerCase();
+      if (!inMod || !exMod || exMod === inMod) {
+        foundIdx = candidateIdx;
+      }
+    }
+
+    if (foundIdx < 0 && inMod && idxByModelSizeRack.has(`${inMod}||${inSize}||${inRack}`)) {
+      const candidateIdx2 = idxByModelSizeRack.get(`${inMod}||${inSize}||${inRack}`)!;
+      const exBar2 = cleanBarcodeToken(updated[candidateIdx2].barcode);
+      if (!inBar || !exBar2 || inBar === exBar2) {
+        foundIdx = candidateIdx2;
+      }
+    }
 
     const normalized: StockItem = {
-      id: idx >= 0 ? updated[idx].id : incoming.id || `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id:
+        foundIdx >= 0
+          ? updated[foundIdx].id
+          : incoming.id || `stk_${Date.now()}_${k}_${Math.random().toString(36).slice(2, 6)}`,
       category: (incoming.category || '').trim(),
       barcode: (incoming.barcode || '').trim(),
       itemName: (incoming.itemName || '').trim(),
@@ -829,23 +876,55 @@ export function saveStockBatch(items: Array<StockItem & { saleQty?: number; tran
       updatedAt: incoming.updatedAt || new Date().toISOString(),
     };
 
-    if (idx >= 0) {
-      updated = updated.map((s, i) => (i === idx ? normalized : s));
+    if (foundIdx >= 0) {
+      updated[foundIdx] = normalized;
+      indexRow(foundIdx, normalized);
+      updatedCount += 1;
     } else {
+      const newIdx = updated.length;
       updated.push(normalized);
+      indexRow(newIdx, normalized);
+      addedCount += 1;
     }
   }
 
+  return { updated, addedCount, updatedCount };
+}
+
+async function syncStockChunksToGas(
+  items: Array<StockItem & { saleQty?: number; transferQty?: number }>
+): Promise<StockItem[] | null> {
+  const CHUNK_SIZE = 700;
+  let finalData: StockItem[] | null = null;
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = items.slice(i, i + CHUNK_SIZE);
+    const isLast = i + CHUNK_SIZE >= items.length;
+    const res = await callGas<{ ok: boolean; data: StockItem[] | { count: number } }>('saveStockBatch', {
+      payload: chunk,
+      options: isLast ? undefined : { skipReadBack: true },
+    });
+    if (isLast && Array.isArray(res.data)) {
+      finalData = res.data;
+    }
+  }
+  return finalData;
+}
+
+export function saveStockItem(item: StockItem & { saleQty?: number; transferQty?: number }): StockItem[] {
+  return saveStockBatch([item]);
+}
+
+export function saveStockBatch(items: Array<StockItem & { saleQty?: number; transferQty?: number }>): StockItem[] {
+  const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+  const { updated } = mergeStockItemsLocal(existing, items);
   writeStorage(STORAGE_KEYS.STOCK, updated);
 
   if (getSavedScriptUrl()) {
     enqueueGasWrite(async () => {
       try {
-        const res = await callGas<{ ok: boolean; data: StockItem[] }>('saveStockBatch', {
-          payload: items,
-        });
-        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
-          writeStorage(STORAGE_KEYS.STOCK, res.data);
+        const resData = await syncStockChunksToGas(items);
+        if (pendingSyncCount <= 1 && Array.isArray(resData)) {
+          writeStorage(STORAGE_KEYS.STOCK, resData);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
@@ -858,6 +937,67 @@ export function saveStockBatch(items: Array<StockItem & { saleQty?: number; tran
   }
 
   return updated;
+}
+
+export async function saveStockBatchWithSync(
+  items: Array<StockItem & { saleQty?: number; transferQty?: number }>
+): Promise<{
+  items: StockItem[];
+  addedCount: number;
+  updatedCount: number;
+  syncedToSheet: boolean;
+  message?: string;
+}> {
+  const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+  const { updated, addedCount, updatedCount } = mergeStockItemsLocal(existing, items);
+  writeStorage(STORAGE_KEYS.STOCK, updated);
+
+  if (!getSavedScriptUrl()) {
+    return {
+      items: updated,
+      addedCount,
+      updatedCount,
+      syncedToSheet: false,
+      message: 'Saved locally only. Connect Google Script URL to sync UAE_Stock tab.',
+    };
+  }
+
+  try {
+    const resData = await syncStockChunksToGas(items);
+    if (Array.isArray(resData)) {
+      writeStorage(STORAGE_KEYS.STOCK, resData);
+      return {
+        items: resData,
+        addedCount,
+        updatedCount,
+        syncedToSheet: true,
+      };
+    }
+    return {
+      items: updated,
+      addedCount,
+      updatedCount,
+      syncedToSheet: true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to sync stock to Google Sheet.';
+    if (msg.includes('Unknown POST action')) {
+      return {
+        items: updated,
+        addedCount,
+        updatedCount,
+        syncedToSheet: false,
+        message: 'Saved locally. Update Code.gs (New Version) in Apps Script to sync UAE_Stock tab.',
+      };
+    }
+    return {
+      items: updated,
+      addedCount,
+      updatedCount,
+      syncedToSheet: false,
+      message: msg,
+    };
+  }
 }
 
 export function deleteStockItem(id: string): StockItem[] {

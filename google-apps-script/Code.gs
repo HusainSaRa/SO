@@ -332,7 +332,7 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: saveStockItem_(ss, body.payload) });
 
       case 'saveStockBatch':
-        return jsonResponse_({ ok: true, data: saveStockBatch_(ss, body.payload) });
+        return jsonResponse_({ ok: true, data: saveStockBatch_(ss, body.payload, body.options) });
 
       case 'deleteStockItem':
         return jsonResponse_({ ok: true, data: deleteStockItem_(ss, body.payload) });
@@ -1348,7 +1348,15 @@ function saveStockItem_(ss, item) {
   return saveStockBatch_(ss, [item]);
 }
 
-function saveStockBatch_(ss, itemsList) {
+function cleanBarcodeToken_(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (!s || s === '0' || s === '-' || s === '--' || s === 'na' || s === 'n/a' || s === 'none' || s === 'null' || s === 'nil') {
+    return '';
+  }
+  return s;
+}
+
+function saveStockBatch_(ss, itemsList, options) {
   const sheet = getStockSheet_(ss);
   const incoming = Array.isArray(itemsList) ? itemsList : [];
   const saleMap = buildUaeSaleQtyMap_(ss);
@@ -1364,46 +1372,76 @@ function saveStockBatch_(ss, itemsList) {
       })
     : [];
 
+  const idxById = {};
+  const idxByBarSize = {};
+  const idxByModelSizeRack = {};
+
+  function indexRow_(idx, row) {
+    const rId = String(row[0] || '').trim();
+    const rBar = cleanBarcodeToken_(row[2]);
+    const rMod = String(row[4] || '').trim().toLowerCase();
+    const rSize = String(row[5] || '').trim().toLowerCase();
+    const rRack = String(row[6] || '').trim().toLowerCase();
+    if (rId) idxById[rId] = idx;
+    if (rBar) idxByBarSize[rBar + '||' + rSize] = idx;
+    if (rMod) idxByModelSizeRack[rMod + '||' + rSize + '||' + rRack] = idx;
+  }
+
+  for (var i = 0; i < existingRows.length; i++) {
+    indexRow_(i, existingRows[i]);
+  }
+
   for (var k = 0; k < incoming.length; k++) {
     const item = incoming[k];
     if (!item) continue;
     const rowValues = buildStockRow_(item, saleMap, transferMap, nowStr);
     const itemId = String(rowValues[0]).trim();
-    const itemBarcode = String(rowValues[2]).trim().toLowerCase();
-    const itemModel = String(rowValues[4]).trim().toLowerCase();
-    const itemSize = String(rowValues[5]).trim().toLowerCase();
+    const itemBar = cleanBarcodeToken_(rowValues[2]);
+    const itemMod = String(rowValues[4] || '').trim().toLowerCase();
+    const itemSize = String(rowValues[5] || '').trim().toLowerCase();
+    const itemRack = String(rowValues[6] || '').trim().toLowerCase();
 
     var foundIdx = -1;
-    for (var i = 0; i < existingRows.length; i++) {
-      const rId = String(existingRows[i][0] || '').trim();
-      const rBar = String(existingRows[i][2] || '').trim().toLowerCase();
-      const rMod = String(existingRows[i][4] || '').trim().toLowerCase();
-      const rSize = String(existingRows[i][5] || '').trim().toLowerCase();
-      if (
-        (itemId && rId === itemId) ||
-        (itemBarcode && rBar === itemBarcode) ||
-        (itemModel && rMod === itemModel && rSize === itemSize)
-      ) {
-        foundIdx = i;
-        break;
+    if (itemId && idxById[itemId] !== undefined) {
+      foundIdx = idxById[itemId];
+    } else if (itemBar && idxByBarSize[itemBar + '||' + itemSize] !== undefined) {
+      const candidateIdx = idxByBarSize[itemBar + '||' + itemSize];
+      const exMod = String(existingRows[candidateIdx][4] || '').trim().toLowerCase();
+      if (!itemMod || !exMod || exMod === itemMod) {
+        foundIdx = candidateIdx;
+      }
+    }
+
+    if (foundIdx < 0 && itemMod && idxByModelSizeRack[itemMod + '||' + itemSize + '||' + itemRack] !== undefined) {
+      const candidateIdx2 = idxByModelSizeRack[itemMod + '||' + itemSize + '||' + itemRack];
+      const exBar2 = cleanBarcodeToken_(existingRows[candidateIdx2][2]);
+      if (!itemBar || !exBar2 || itemBar === exBar2) {
+        foundIdx = candidateIdx2;
       }
     }
 
     if (foundIdx >= 0) {
       rowValues[0] = String(existingRows[foundIdx][0] || rowValues[0]);
       existingRows[foundIdx] = rowValues;
+      indexRow_(foundIdx, rowValues);
     } else {
+      const newIdx = existingRows.length;
       existingRows.push(rowValues);
+      indexRow_(newIdx, rowValues);
     }
   }
 
-  if (sheet.getLastRow() > 1) {
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, STOCK_HEADERS.length).clearContent();
+  const prevDataRows = Math.max(0, sheet.getLastRow() - 1);
+  if (prevDataRows > existingRows.length) {
+    sheet.getRange(2 + existingRows.length, 1, prevDataRows - existingRows.length, STOCK_HEADERS.length).clearContent();
   }
   if (existingRows.length > 0) {
     sheet.getRange(2, 1, existingRows.length, STOCK_HEADERS.length).setValues(existingRows);
   }
 
+  if (options && options.skipReadBack) {
+    return { count: existingRows.length };
+  }
   return readStock_(ss);
 }
 
