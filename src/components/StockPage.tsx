@@ -12,18 +12,20 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { OrderRow, StockItem } from '../types';
+import { OrderRow, StockItem, TransferRecord } from '../types';
 import { deleteStockItem, saveStockBatch, saveStockItem } from '../services/sheetService';
 
 interface StockPageProps {
   orders: OrderRow[];
   stockItems: StockItem[];
+  transfers: TransferRecord[];
   loading: boolean;
   onStockUpdated: (next: StockItem[]) => void;
 }
 
 interface ComputedStockRow extends StockItem {
   saleQty: number;
+  transferQty: number;
   sih: number;
   isWrong: boolean;
   diffLabel: string;
@@ -65,6 +67,7 @@ function normalizeHeaderKey(header: string): string {
 export const StockPage: React.FC<StockPageProps> = ({
   orders,
   stockItems,
+  transfers,
   loading,
   onStockUpdated,
 }) => {
@@ -141,6 +144,38 @@ export const StockPage: React.FC<StockPageProps> = ({
     };
   }, [orders]);
 
+  // Live UAE transfers aggregation by Model Number + Size (excludes Returned & Cancelled transfers)
+  const { transferByModelSize, transferByModelTotal } = useMemo(() => {
+    const byModelSize = new Map<string, number>();
+    const byModel = new Map<string, number>();
+
+    for (const tr of transfers) {
+      const status = String(tr.status || '').trim().toLowerCase();
+      if (status === 'returned' || status === 'cancelled') continue;
+
+      const model = norm(tr.modelNumber);
+      if (!model) continue;
+
+      const qty = Number(tr.qty) || 0;
+      if (qty === 0) continue;
+
+      const sizeKey = norm(tr.size);
+      byModel.set(model, (byModel.get(model) || 0) + qty);
+      if (sizeKey) {
+        const key = `${model}||${sizeKey}`;
+        byModelSize.set(key, (byModelSize.get(key) || 0) + qty);
+      } else {
+        const keyEmpty = `${model}||`;
+        byModelSize.set(keyEmpty, (byModelSize.get(keyEmpty) || 0) + qty);
+      }
+    }
+
+    return {
+      transferByModelSize: byModelSize,
+      transferByModelTotal: byModel,
+    };
+  }, [transfers]);
+
   const computedRows = useMemo<ComputedStockRow[]>(() => {
     return stockItems.map((item) => {
       const modelKey = norm(item.modelNumber);
@@ -151,7 +186,12 @@ export const StockPage: React.FC<StockPageProps> = ({
           ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
           : saleByModelTotal.get(modelKey) || 0
         : 0;
-      const sih = shopQty - saleQty;
+      const transferQty = modelKey
+        ? sizeKey
+          ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
+          : transferByModelTotal.get(modelKey) || 0
+        : 0;
+      const sih = shopQty - saleQty - transferQty;
       const isWrong = sih < 0 || shopQty < 0;
       const diffLabel = isWrong
         ? `WRONG (${sih})`
@@ -163,12 +203,13 @@ export const StockPage: React.FC<StockPageProps> = ({
         ...item,
         shopQty,
         saleQty,
+        transferQty,
         sih,
         isWrong,
         diffLabel,
       };
     });
-  }, [stockItems, saleByModelSize, saleByModelTotal]);
+  }, [stockItems, saleByModelSize, saleByModelTotal, transferByModelSize, transferByModelTotal]);
 
   const untrackedSold = useMemo(() => {
     const trackedKeys = new Set<string>();
@@ -222,11 +263,13 @@ export const StockPage: React.FC<StockPageProps> = ({
   const summary = useMemo(() => {
     let totalShop = 0;
     let totalSale = 0;
+    let totalTransfer = 0;
     let totalSih = 0;
     let wrongCount = 0;
     for (const row of filteredRows) {
       totalShop += row.shopQty;
       totalSale += row.saleQty;
+      totalTransfer += row.transferQty;
       totalSih += row.sih;
       if (row.isWrong) wrongCount += 1;
     }
@@ -234,6 +277,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       totalSkus: filteredRows.length,
       totalShop,
       totalSale,
+      totalTransfer,
       totalSih,
       wrongCount,
     };
@@ -282,7 +326,13 @@ export const StockPage: React.FC<StockPageProps> = ({
         : saleByModelTotal.get(modelKey) || 0
       : 0;
 
-    const payload: StockItem & { saleQty?: number } = {
+    const transferQty = modelKey
+      ? sizeKey
+        ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
+        : transferByModelTotal.get(modelKey) || 0
+      : 0;
+
+    const payload: StockItem & { saleQty?: number; transferQty?: number } = {
       id: form.id || `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       category: form.category.trim(),
       barcode: form.barcode.trim(),
@@ -293,6 +343,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       shopQty: Number(form.shopQty) || 0,
       updatedAt: new Date().toISOString(),
       saleQty,
+      transferQty,
     };
 
     const next = saveStockItem(payload);
@@ -306,7 +357,7 @@ export const StockPage: React.FC<StockPageProps> = ({
   };
 
   const handleQuickShopQtyChange = (row: ComputedStockRow, newQty: number) => {
-    const payload: StockItem & { saleQty?: number } = {
+    const payload: StockItem & { saleQty?: number; transferQty?: number } = {
       id: row.id,
       category: row.category,
       barcode: row.barcode,
@@ -317,6 +368,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       shopQty: newQty,
       updatedAt: new Date().toISOString(),
       saleQty: row.saleQty,
+      transferQty: row.transferQty,
     };
     const next = saveStockItem(payload);
     onStockUpdated(next);
@@ -368,6 +420,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       RACK: row.rack,
       'SHOP QTY': row.shopQty,
       'SALE QTY': row.saleQty,
+      'TRANSFER QTY': row.transferQty,
       SIH: row.sih,
       DIFF: row.diffLabel,
     }));
@@ -407,7 +460,7 @@ export const StockPage: React.FC<StockPageProps> = ({
         return;
       }
 
-      const parsedItems: Array<StockItem & { saleQty?: number }> = [];
+      const parsedItems: Array<StockItem & { saleQty?: number; transferQty?: number }> = [];
       const nowIso = new Date().toISOString();
 
       for (let i = 0; i < rawRows.length; i++) {
@@ -445,6 +498,11 @@ export const StockPage: React.FC<StockPageProps> = ({
             ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
             : saleByModelTotal.get(modelKey) || 0
           : 0;
+        const transferQty = modelKey
+          ? sizeKey
+            ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
+            : transferByModelTotal.get(modelKey) || 0
+          : 0;
 
         parsedItems.push({
           id: `stk_imp_${Date.now()}_${i}`,
@@ -457,6 +515,7 @@ export const StockPage: React.FC<StockPageProps> = ({
           shopQty,
           updatedAt: nowIso,
           saleQty,
+          transferQty,
         });
       }
 
@@ -489,7 +548,7 @@ export const StockPage: React.FC<StockPageProps> = ({
   return (
     <div className="space-y-4">
       {/* Top KPI Summary Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Total SKUs
@@ -510,10 +569,19 @@ export const StockPage: React.FC<StockPageProps> = ({
 
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Sale Qty (UAE Orders)
+            Sale Qty (Orders)
           </div>
           <div className="mt-1 text-xl font-extrabold text-blue-700 tabular-nums">
             {summary.totalSale}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Transfer Qty
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-amber-700 tabular-nums">
+            {summary.totalTransfer}
           </div>
         </div>
 
@@ -531,7 +599,7 @@ export const StockPage: React.FC<StockPageProps> = ({
         </div>
 
         <div
-          className={`rounded-lg border px-4 py-3 col-span-2 sm:col-span-1 ${
+          className={`rounded-lg border px-4 py-3 ${
             summary.wrongCount > 0
               ? 'border-red-200 bg-red-50'
               : 'border-emerald-200 bg-emerald-50'
@@ -844,6 +912,7 @@ export const StockPage: React.FC<StockPageProps> = ({
               <th className="px-3 py-2.5 text-center">Rack</th>
               <th className="px-3 py-2.5 text-center">Shop Qty</th>
               <th className="px-3 py-2.5 text-center">Sale Qty</th>
+              <th className="px-3 py-2.5 text-center">Transfer Qty</th>
               <th className="px-3 py-2.5 text-center">SIH</th>
               <th className="px-3 py-2.5 text-center">Diff</th>
               <th className="px-3 py-2.5 text-center w-24">Actions</th>
@@ -852,13 +921,13 @@ export const StockPage: React.FC<StockPageProps> = ({
           <tbody className="divide-y divide-slate-200">
             {loading && stockItems.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
                   Loading UAE Stock...
                 </td>
               </tr>
             ) : filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
                   No stock items found. Click <strong>Add Stock</strong> or <strong>Import Excel</strong> to get started.
                 </td>
               </tr>
@@ -897,6 +966,9 @@ export const StockPage: React.FC<StockPageProps> = ({
                   </td>
                   <td className="px-3 py-2 text-center font-bold text-blue-700 tabular-nums">
                     {row.saleQty}
+                  </td>
+                  <td className="px-3 py-2 text-center font-bold text-amber-700 tabular-nums">
+                    {row.transferQty}
                   </td>
                   <td
                     className={`px-3 py-2 text-center font-extrabold tabular-nums ${

@@ -52,7 +52,7 @@ export interface OrderRow {
   deliveryBy: string;
 }
 
-export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'stock' | 'reports';
+export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'stock' | 'transfer' | 'reports';
 
 export interface SessionUser {
   userName: string;
@@ -140,4 +140,20 @@ export interface StockItem {
   rack: string;
   shopQty: number;
   updatedAt: string;
+}
+
+export interface TransferRecord {
+  id: string;
+  transferNo: string;
+  transferDate: string;
+  toShop: string;
+  barcode: string;
+  category: string;
+  itemName: string;
+  modelNumber: string;
+  size: string;
+  qty: number;
+  note: string;
+  status: 'Transferred' | 'Returned' | 'Cancelled';
+  createdAt: string;
 }

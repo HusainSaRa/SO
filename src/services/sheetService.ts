@@ -7,6 +7,7 @@ import {
   OrderRow,
   SessionUser,
   StockItem,
+  TransferRecord,
 } from '../types';
 
 const STORAGE_KEYS = {
@@ -17,6 +18,7 @@ const STORAGE_KEYS = {
   INVOICES: 'gulfsheet_invoices',
   COMMERCIAL_INVOICES: 'gulfsheet_commercial_invoices',
   STOCK: 'gulfsheet_uae_stock',
+  TRANSFERS: 'gulfsheet_uae_transfers',
   SESSION: 'gulfsheet_session',
   COUNTRY_OPTIONS: 'gulfsheet_country_options',
   SOURCE_OPTIONS: 'gulfsheet_source_options',
@@ -793,11 +795,11 @@ export async function fetchStock(): Promise<StockItem[]> {
   return readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
 }
 
-export function saveStockItem(item: StockItem & { saleQty?: number }): StockItem[] {
+export function saveStockItem(item: StockItem & { saleQty?: number; transferQty?: number }): StockItem[] {
   return saveStockBatch([item]);
 }
 
-export function saveStockBatch(items: Array<StockItem & { saleQty?: number }>): StockItem[] {
+export function saveStockBatch(items: Array<StockItem & { saleQty?: number; transferQty?: number }>): StockItem[] {
   const existing = readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
   let updated = [...existing];
 
@@ -882,5 +884,92 @@ export function deleteStockItem(id: string): StockItem[] {
   return updated;
 }
 
+export async function fetchTransfers(): Promise<TransferRecord[]> {
+  if (getSavedScriptUrl()) {
+    try {
+      const res = await callGas<{ ok: boolean; data: TransferRecord[] }>('getTransfers');
+      if (Array.isArray(res.data)) {
+        writeStorage(STORAGE_KEYS.TRANSFERS, res.data);
+        return res.data;
+      }
+    } catch {
+      // Fallback to local storage if Code.gs hasn't been redeployed yet
+    }
+  }
+  return readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+}
 
+export function saveTransfer(record: TransferRecord): TransferRecord[] {
+  const existing = readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+  const normalized: TransferRecord = {
+    ...record,
+    id: record.id || `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    transferNo: (record.transferNo || '').trim(),
+    transferDate: (record.transferDate || '').trim(),
+    toShop: (record.toShop || '').trim(),
+    barcode: (record.barcode || '').trim(),
+    category: (record.category || '').trim(),
+    itemName: (record.itemName || '').trim(),
+    modelNumber: (record.modelNumber || '').trim(),
+    size: (record.size || '').trim(),
+    qty: Number(record.qty) || 0,
+    note: (record.note || '').trim(),
+    status: record.status || 'Transferred',
+    createdAt: record.createdAt || new Date().toISOString(),
+  };
 
+  const idx = existing.findIndex((t) => t.id === normalized.id);
+  const updated =
+    idx >= 0
+      ? existing.map((t, i) => (i === idx ? normalized : t))
+      : [normalized, ...existing];
+  writeStorage(STORAGE_KEYS.TRANSFERS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: TransferRecord[] }>('saveTransfer', {
+          payload: normalized,
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          writeStorage(STORAGE_KEYS.TRANSFERS, res.data);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          throw new Error('Transfer saved locally. Update Code.gs (New Version) in Apps Script to sync UAE_Transfers tab.');
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updated;
+}
+
+export function deleteTransfer(id: string): TransferRecord[] {
+  const existing = readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+  const updated = existing.filter((t) => t.id !== id);
+  writeStorage(STORAGE_KEYS.TRANSFERS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: TransferRecord[] }>('deleteTransfer', {
+          payload: { id },
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          writeStorage(STORAGE_KEYS.TRANSFERS, res.data);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          throw new Error('Transfer deleted locally. Update Code.gs (New Version) in Apps Script to sync UAE_Transfers tab.');
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updated;
+}

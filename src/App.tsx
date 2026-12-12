@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   Boxes,
   FileSpreadsheet,
@@ -16,13 +17,14 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { AppPage, Country, Credential, Customer, OrderRow, SessionUser, StockItem } from './types';
+import { AppPage, Country, Credential, Customer, OrderRow, SessionUser, StockItem, TransferRecord } from './types';
 import {
   clearLastSyncError,
   fetchCredentials,
   fetchCustomers,
   fetchOrders,
   fetchStock,
+  fetchTransfers,
   getSavedScriptUrl,
   getSavedSession,
   saveSession,
@@ -33,6 +35,7 @@ import { DataPage } from './components/DataPage';
 import { InvoicesPage } from './components/InvoicesPage';
 import { CommercialInvoicePage } from './components/CommercialInvoicePage';
 import { StockPage } from './components/StockPage';
+import { TransferPage } from './components/TransferPage';
 import { ReportsPage } from './components/ReportsPage';
 import { AppsScriptModal } from './components/AppsScriptModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -45,6 +48,7 @@ export default function App() {
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
 
   const [loadingCreds, setLoadingCreds] = useState(false);
   const [loadingCountryData, setLoadingCountryData] = useState(false);
@@ -119,19 +123,22 @@ export default function App() {
       setOrders([]);
       setCustomers([]);
       setStockItems([]);
+      setTransfers([]);
       return;
     }
     setLoadingCountryData(true);
     setErrorBanner('');
     try {
-      const [countryOrders, countryCustomers, countryStock] = await Promise.all([
+      const [countryOrders, countryCustomers, countryStock, countryTransfers] = await Promise.all([
         fetchOrders(user.country),
         fetchCustomers(user.country),
         user.country === 'UAE' ? fetchStock() : Promise.resolve([] as StockItem[]),
+        user.country === 'UAE' ? fetchTransfers() : Promise.resolve([] as TransferRecord[]),
       ]);
       setOrders(countryOrders);
       setCustomers(countryCustomers);
       setStockItems(countryStock);
+      setTransfers(countryTransfers);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : `Unable to load ${user.country} data.`);
     } finally {
@@ -162,6 +169,7 @@ export default function App() {
     setOrders([]);
     setCustomers([]);
     setStockItems([]);
+    setTransfers([]);
     setPage('credentials');
     triggerSplash('goodbye', 1000, leavingUser?.userName, leavingUser?.country);
   };
@@ -173,7 +181,7 @@ export default function App() {
       setErrorBanner('Sign in with a UAE or OMAN credential first to open Data, Invoices, or Reports.');
       return;
     }
-    if ((target === 'commercial' || target === 'stock') && session?.country !== 'UAE') {
+    if ((target === 'commercial' || target === 'stock' || target === 'transfer') && session?.country !== 'UAE') {
       setPage('data');
       return;
     }
@@ -197,6 +205,7 @@ export default function App() {
       ? [
           { id: 'commercial' as AppPage, label: 'Commercial Invoice', icon: <Receipt className="h-4 w-4" />, locked: !session },
           { id: 'stock' as AppPage, label: 'Stock', icon: <Boxes className="h-4 w-4" />, locked: !session },
+          { id: 'transfer' as AppPage, label: 'Transfer', icon: <ArrowLeftRight className="h-4 w-4" />, locked: !session },
         ]
       : []),
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, locked: !session },
@@ -213,7 +222,9 @@ export default function App() {
             ? 'UAE Commercial Invoice'
             : page === 'stock'
               ? 'UAE Stock'
-              : `${session?.country || ''} Reports`;
+              : page === 'transfer'
+                ? 'UAE Transfer'
+                : `${session?.country || ''} Reports`;
 
   if (!session) {
     return (
@@ -543,8 +554,19 @@ export default function App() {
             <StockPage
               orders={orders}
               stockItems={stockItems}
+              transfers={transfers}
               loading={loadingCountryData}
               onStockUpdated={setStockItems}
+            />
+          )}
+
+          {page === 'transfer' && session?.country === 'UAE' && (
+            <TransferPage
+              stockItems={stockItems}
+              orders={orders}
+              transfers={transfers}
+              loading={loadingCountryData}
+              onTransfersUpdated={setTransfers}
             />
           )}
 

@@ -27,6 +27,7 @@ const SHEET_REPORT_CUST_TYPE = 'Report_Customer_Type';
 const SHEET_REPORT_SHIP_TYPE = 'Report_Shipping_Type';
 const SHEET_UAE_COMMERCIAL_INVOICES = 'UAE_Commercial_Invoices';
 const SHEET_UAE_STOCK = 'UAE_Stock';
+const SHEET_UAE_TRANSFERS = 'UAE_Transfers';
 const SHEET_BRAND_SETTINGS = 'BrandSettings';
 
 const CREDENTIAL_HEADERS = [
@@ -144,6 +145,22 @@ const STOCK_HEADERS = [
   'SIH',
   'DIFF STATUS',
   'UPDATED AT',
+  'TRANSFER QTY',
+];
+const TRANSFER_HEADERS = [
+  'ID',
+  'TRANSFER NO',
+  'DATE',
+  'TO SHOP',
+  'BARCODE',
+  'CATEGORY',
+  'ITEMNAME',
+  'MODEL NUMBER',
+  'SIZE',
+  'QTY',
+  'NOTE',
+  'STATUS',
+  'CREATED AT',
 ];
 const BRAND_HEADERS = ['KEY', 'VALUE'];
 
@@ -157,7 +174,8 @@ function ensureSheets_() {
   initSheet_(ss, SHEET_UAE_INVOICES, INVOICE_HEADERS);
   initSheet_(ss, SHEET_OMAN_INVOICES, INVOICE_HEADERS);
   getCommercialSheet_(ss);
-  initSheet_(ss, SHEET_UAE_STOCK, STOCK_HEADERS);
+  getStockSheet_(ss);
+  initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
   initSheet_(ss, SHEET_REPORT_CUSTOMER, REPORT_CUSTOMER_HEADERS);
   initSheet_(ss, SHEET_REPORT_YEAR, REPORT_YEAR_HEADERS);
   initSheet_(ss, SHEET_REPORT_COUNTRY, REPORT_COUNTRY_HEADERS);
@@ -318,6 +336,15 @@ function doPost(e) {
 
       case 'deleteStockItem':
         return jsonResponse_({ ok: true, data: deleteStockItem_(ss, body.payload) });
+
+      case 'getTransfers':
+        return jsonResponse_({ ok: true, data: readTransfers_(ss) });
+
+      case 'saveTransfer':
+        return jsonResponse_({ ok: true, data: saveTransfer_(ss, body.payload) });
+
+      case 'deleteTransfer':
+        return jsonResponse_({ ok: true, data: deleteTransfer_(ss, body.payload) });
 
       case 'getBrandAssets':
         return jsonResponse_({ ok: true, data: readBrandAssets_(ss) });
@@ -1152,8 +1179,124 @@ function buildUaeSaleQtyMap_(ss) {
   return map;
 }
 
-function readStock_(ss) {
+function getStockSheet_(ss) {
   const sheet = ss.getSheetByName(SHEET_UAE_STOCK) || initSheet_(ss, SHEET_UAE_STOCK, STOCK_HEADERS);
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
+  for (var i = 0; i < STOCK_HEADERS.length; i++) {
+    if (headerRow.length <= i || !headerRow[i]) {
+      const cell = sheet.getRange(1, i + 1);
+      cell.setValue(STOCK_HEADERS[i]);
+      cell.setFontWeight('bold');
+      cell.setBackground('#0F172A');
+      cell.setFontColor('#FFFFFF');
+    }
+  }
+  return sheet;
+}
+
+function readTransfers_(ss) {
+  const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  return rows.slice(1).filter(function(r) { return String(r[0] || r[1] || r[4] || r[7] || '').trim() !== ''; }).map(function(r, idx) {
+    return {
+      id: String(r[0] || ('tr_' + (idx + 1))),
+      transferNo: String(r[1] || ''),
+      transferDate: formatDateValue_(r[2]),
+      toShop: String(r[3] || ''),
+      barcode: String(r[4] || ''),
+      category: String(r[5] || ''),
+      itemName: String(r[6] || ''),
+      modelNumber: String(r[7] || ''),
+      size: String(r[8] || ''),
+      qty: Number(r[9]) || 0,
+      note: String(r[10] || ''),
+      status: String(r[11] || 'Transferred') || 'Transferred',
+      createdAt: String(r[12] || ''),
+    };
+  });
+}
+
+function buildUaeTransferQtyMap_(ss) {
+  const transfers = readTransfers_(ss);
+  const map = {};
+  for (var i = 0; i < transfers.length; i++) {
+    const t = transfers[i];
+    const st = String(t.status || '').trim().toLowerCase();
+    if (st === 'returned' || st === 'cancelled') continue;
+    const qty = Number(t.qty) || 0;
+    if (!qty) continue;
+    const model = String(t.modelNumber || '').trim().toUpperCase();
+    const size = String(t.size || '').trim().toUpperCase();
+    if (model) {
+      if (size) {
+        map[model + '||' + size] = (map[model + '||' + size] || 0) + qty;
+      } else {
+        map[model + '||'] = (map[model + '||'] || 0) + qty;
+      }
+      map[model + '||*ANY*'] = (map[model + '||*ANY*'] || 0) + qty;
+    }
+  }
+  return map;
+}
+
+function saveTransfer_(ss, payload) {
+  const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const t = payload || {};
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  const id = String(t.id || ('tr_' + Date.now() + '_' + Math.floor(Math.random() * 1000)));
+  const rowValues = [
+    id,
+    String(t.transferNo || '').trim(),
+    String(t.transferDate || '').trim(),
+    String(t.toShop || '').trim(),
+    String(t.barcode || '').trim(),
+    String(t.category || '').trim(),
+    String(t.itemName || '').trim(),
+    String(t.modelNumber || '').trim(),
+    String(t.size || '').trim(),
+    Number(t.qty) || 0,
+    String(t.note || '').trim(),
+    String(t.status || 'Transferred').trim() || 'Transferred',
+    String(t.createdAt || nowStr),
+  ];
+
+  const rows = sheet.getDataRange().getValues();
+  var targetRow = -1;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, TRANSFER_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+
+  refreshUaeStockSheet_(ss);
+  return readTransfers_(ss);
+}
+
+function deleteTransfer_(ss, payload) {
+  const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const rows = sheet.getDataRange().getValues();
+  const targetId = String((payload && payload.id) || '').trim();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][0] || '').trim() === targetId) {
+      sheet.deleteRow(i + 1);
+      break;
+    }
+  }
+  refreshUaeStockSheet_(ss);
+  return readTransfers_(ss);
+}
+
+function readStock_(ss) {
+  const sheet = getStockSheet_(ss);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   return rows.slice(1).filter(function(r) { return String(r[0] || r[2] || r[4] || '').trim() !== ''; }).map(function(r, idx) {
@@ -1171,7 +1314,7 @@ function readStock_(ss) {
   });
 }
 
-function buildStockRow_(item, saleMap, nowStr) {
+function buildStockRow_(item, saleMap, transferMap, nowStr) {
   const id = String(item.id || ('stk_' + Date.now() + '_' + Math.floor(Math.random() * 1000)));
   const model = String(item.modelNumber || '').trim().toUpperCase();
   const size = String(item.size || '').trim().toUpperCase();
@@ -1179,8 +1322,11 @@ function buildStockRow_(item, saleMap, nowStr) {
   const saleQty = item.saleQty !== undefined
     ? (Number(item.saleQty) || 0)
     : (size ? (saleMap[model + '||' + size] || 0) : (saleMap[model + '||*ANY*'] || 0));
-  const sih = shopQty - saleQty;
-  const diffStatus = sih < 0 ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
+  const transferQty = item.transferQty !== undefined
+    ? (Number(item.transferQty) || 0)
+    : (model ? (size ? (transferMap[model + '||' + size] || 0) : (transferMap[model + '||*ANY*'] || 0)) : 0);
+  const sih = shopQty - saleQty - transferQty;
+  const diffStatus = (sih < 0 || shopQty < 0) ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
   return [
     id,
     String(item.category || '').trim(),
@@ -1194,6 +1340,7 @@ function buildStockRow_(item, saleMap, nowStr) {
     sih,
     diffStatus,
     String(item.updatedAt || nowStr),
+    transferQty,
   ];
 }
 
@@ -1202,18 +1349,25 @@ function saveStockItem_(ss, item) {
 }
 
 function saveStockBatch_(ss, itemsList) {
-  const sheet = ss.getSheetByName(SHEET_UAE_STOCK) || initSheet_(ss, SHEET_UAE_STOCK, STOCK_HEADERS);
+  const sheet = getStockSheet_(ss);
   const incoming = Array.isArray(itemsList) ? itemsList : [];
   const saleMap = buildUaeSaleQtyMap_(ss);
+  const transferMap = buildUaeTransferQtyMap_(ss);
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
 
   const existingRange = sheet.getDataRange().getValues();
-  const existingRows = existingRange.length > 1 ? existingRange.slice(1) : [];
+  const existingRows = existingRange.length > 1
+    ? existingRange.slice(1).map(function(r) {
+        const padded = r.slice(0, STOCK_HEADERS.length);
+        while (padded.length < STOCK_HEADERS.length) padded.push('');
+        return padded;
+      })
+    : [];
 
   for (var k = 0; k < incoming.length; k++) {
     const item = incoming[k];
     if (!item) continue;
-    const rowValues = buildStockRow_(item, saleMap, nowStr);
+    const rowValues = buildStockRow_(item, saleMap, transferMap, nowStr);
     const itemId = String(rowValues[0]).trim();
     const itemBarcode = String(rowValues[2]).trim().toLowerCase();
     const itemModel = String(rowValues[4]).trim().toLowerCase();
@@ -1254,7 +1408,7 @@ function saveStockBatch_(ss, itemsList) {
 }
 
 function deleteStockItem_(ss, payload) {
-  const sheet = ss.getSheetByName(SHEET_UAE_STOCK) || initSheet_(ss, SHEET_UAE_STOCK, STOCK_HEADERS);
+  const sheet = getStockSheet_(ss);
   const rows = sheet.getDataRange().getValues();
   const targetId = String((payload && payload.id) || '').trim();
   for (var i = rows.length - 1; i >= 1; i--) {
@@ -1269,9 +1423,12 @@ function deleteStockItem_(ss, payload) {
 function refreshUaeStockSheet_(ss) {
   const sheet = ss.getSheetByName(SHEET_UAE_STOCK);
   if (!sheet || sheet.getLastRow() <= 1) return;
+  getStockSheet_(ss);
   const rows = sheet.getDataRange().getValues();
   const saleMap = buildUaeSaleQtyMap_(ss);
+  const transferMap = buildUaeTransferQtyMap_(ss);
   const updates = [];
+  const transferUpdates = [];
   for (var i = 1; i < rows.length; i++) {
     const model = String(rows[i][4] || '').trim().toUpperCase();
     const size = String(rows[i][5] || '').trim().toUpperCase();
@@ -1279,12 +1436,17 @@ function refreshUaeStockSheet_(ss) {
     const saleQty = model
       ? (size ? (saleMap[model + '||' + size] || 0) : (saleMap[model + '||*ANY*'] || 0))
       : 0;
-    const sih = shopQty - saleQty;
-    const diffStatus = sih < 0 ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
+    const transferQty = model
+      ? (size ? (transferMap[model + '||' + size] || 0) : (transferMap[model + '||*ANY*'] || 0))
+      : 0;
+    const sih = shopQty - saleQty - transferQty;
+    const diffStatus = (sih < 0 || shopQty < 0) ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
     updates.push([saleQty, sih, diffStatus]);
+    transferUpdates.push([transferQty]);
   }
   if (updates.length > 0) {
     sheet.getRange(2, 9, updates.length, 3).setValues(updates);
+    sheet.getRange(2, 13, transferUpdates.length, 1).setValues(transferUpdates);
   }
 }
 `;
