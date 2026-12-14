@@ -146,6 +146,7 @@ const STOCK_HEADERS = [
   'DIFF STATUS',
   'UPDATED AT',
   'TRANSFER QTY',
+  'COLOUR',
 ];
 const TRANSFER_HEADERS = [
   'ID',
@@ -161,6 +162,7 @@ const TRANSFER_HEADERS = [
   'NOTE',
   'STATUS',
   'CREATED AT',
+  'COLOUR',
 ];
 const BRAND_HEADERS = ['KEY', 'VALUE'];
 
@@ -175,7 +177,7 @@ function ensureSheets_() {
   initSheet_(ss, SHEET_OMAN_INVOICES, INVOICE_HEADERS);
   getCommercialSheet_(ss);
   getStockSheet_(ss);
-  initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  getTransferSheet_(ss);
   initSheet_(ss, SHEET_REPORT_CUSTOMER, REPORT_CUSTOMER_HEADERS);
   initSheet_(ss, SHEET_REPORT_YEAR, REPORT_YEAR_HEADERS);
   initSheet_(ss, SHEET_REPORT_COUNTRY, REPORT_COUNTRY_HEADERS);
@@ -336,6 +338,9 @@ function doPost(e) {
 
       case 'deleteStockItem':
         return jsonResponse_({ ok: true, data: deleteStockItem_(ss, body.payload) });
+
+      case 'clearStock':
+        return jsonResponse_({ ok: true, data: clearStock_(ss) });
 
       case 'getTransfers':
         return jsonResponse_({ ok: true, data: readTransfers_(ss) });
@@ -1162,21 +1167,43 @@ function buildUaeSaleQtyMap_(ss) {
     if (st === 'cancelled' || st === 'returned') continue;
     const model = String(o.modelNumber || '').trim().toUpperCase();
     if (!model) continue;
+    const colour = String(o.colour || '').trim().toUpperCase();
     const s1 = String(o.size || '').trim().toUpperCase();
     const s2 = String(o.hdposSize || '').trim().toUpperCase();
     const qty = Number(o.qty) || 0;
+
     if (s1) {
-      map[model + '||' + s1] = (map[model + '||' + s1] || 0) + qty;
+      map[model + '||*ALL*||' + s1] = (map[model + '||*ALL*||' + s1] || 0) + qty;
+      if (colour) {
+        map[model + '||' + colour + '||' + s1] = (map[model + '||' + colour + '||' + s1] || 0) + qty;
+      }
     }
     if (s2 && s2 !== s1) {
-      map[model + '||' + s2] = (map[model + '||' + s2] || 0) + qty;
+      map[model + '||*ALL*||' + s2] = (map[model + '||*ALL*||' + s2] || 0) + qty;
+      if (colour) {
+        map[model + '||' + colour + '||' + s2] = (map[model + '||' + colour + '||' + s2] || 0) + qty;
+      }
     }
     if (!s1 && !s2) {
-      map[model + '||'] = (map[model + '||'] || 0) + qty;
+      map[model + '||*ALL*||'] = (map[model + '||*ALL*||'] || 0) + qty;
+      if (colour) {
+        map[model + '||' + colour + '||'] = (map[model + '||' + colour + '||'] || 0) + qty;
+      }
     }
-    map[model + '||*ANY*'] = (map[model + '||*ANY*'] || 0) + qty;
+    map[model + '||*ALL*||*ANY*'] = (map[model + '||*ALL*||*ANY*'] || 0) + qty;
+    if (colour) {
+      map[model + '||' + colour + '||*ANY*'] = (map[model + '||' + colour + '||*ANY*'] || 0) + qty;
+    }
   }
   return map;
+}
+
+function lookupStockQtyFromMap_(map, model, colour, size) {
+  if (!model) return 0;
+  if (colour) {
+    return size ? (map[model + '||' + colour + '||' + size] || 0) : (map[model + '||' + colour + '||*ANY*'] || 0);
+  }
+  return size ? (map[model + '||*ALL*||' + size] || 0) : (map[model + '||*ALL*||*ANY*'] || 0);
 }
 
 function getStockSheet_(ss) {
@@ -1195,8 +1222,24 @@ function getStockSheet_(ss) {
   return sheet;
 }
 
-function readTransfers_(ss) {
+function getTransferSheet_(ss) {
   const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
+  for (var i = 0; i < TRANSFER_HEADERS.length; i++) {
+    if (headerRow.length <= i || !headerRow[i]) {
+      const cell = sheet.getRange(1, i + 1);
+      cell.setValue(TRANSFER_HEADERS[i]);
+      cell.setFontWeight('bold');
+      cell.setBackground('#0F172A');
+      cell.setFontColor('#FFFFFF');
+    }
+  }
+  return sheet;
+}
+
+function readTransfers_(ss) {
+  const sheet = getTransferSheet_(ss);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   return rows.slice(1).filter(function(r) { return String(r[0] || r[1] || r[4] || r[7] || '').trim() !== ''; }).map(function(r, idx) {
@@ -1214,6 +1257,7 @@ function readTransfers_(ss) {
       note: String(r[10] || ''),
       status: String(r[11] || 'Transferred') || 'Transferred',
       createdAt: String(r[12] || ''),
+      colour: String(r[13] || ''),
     };
   });
 }
@@ -1228,21 +1272,31 @@ function buildUaeTransferQtyMap_(ss) {
     const qty = Number(t.qty) || 0;
     if (!qty) continue;
     const model = String(t.modelNumber || '').trim().toUpperCase();
+    const colour = String(t.colour || '').trim().toUpperCase();
     const size = String(t.size || '').trim().toUpperCase();
     if (model) {
       if (size) {
-        map[model + '||' + size] = (map[model + '||' + size] || 0) + qty;
+        map[model + '||*ALL*||' + size] = (map[model + '||*ALL*||' + size] || 0) + qty;
+        if (colour) {
+          map[model + '||' + colour + '||' + size] = (map[model + '||' + colour + '||' + size] || 0) + qty;
+        }
       } else {
-        map[model + '||'] = (map[model + '||'] || 0) + qty;
+        map[model + '||*ALL*||'] = (map[model + '||*ALL*||'] || 0) + qty;
+        if (colour) {
+          map[model + '||' + colour + '||'] = (map[model + '||' + colour + '||'] || 0) + qty;
+        }
       }
-      map[model + '||*ANY*'] = (map[model + '||*ANY*'] || 0) + qty;
+      map[model + '||*ALL*||*ANY*'] = (map[model + '||*ALL*||*ANY*'] || 0) + qty;
+      if (colour) {
+        map[model + '||' + colour + '||*ANY*'] = (map[model + '||' + colour + '||*ANY*'] || 0) + qty;
+      }
     }
   }
   return map;
 }
 
 function saveTransfer_(ss, payload) {
-  const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const sheet = getTransferSheet_(ss);
   const t = payload || {};
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
   const id = String(t.id || ('tr_' + Date.now() + '_' + Math.floor(Math.random() * 1000)));
@@ -1260,6 +1314,7 @@ function saveTransfer_(ss, payload) {
     String(t.note || '').trim(),
     String(t.status || 'Transferred').trim() || 'Transferred',
     String(t.createdAt || nowStr),
+    String(t.colour || '').trim(),
   ];
 
   const rows = sheet.getDataRange().getValues();
@@ -1282,7 +1337,7 @@ function saveTransfer_(ss, payload) {
 }
 
 function deleteTransfer_(ss, payload) {
-  const sheet = ss.getSheetByName(SHEET_UAE_TRANSFERS) || initSheet_(ss, SHEET_UAE_TRANSFERS, TRANSFER_HEADERS);
+  const sheet = getTransferSheet_(ss);
   const rows = sheet.getDataRange().getValues();
   const targetId = String((payload && payload.id) || '').trim();
   for (var i = rows.length - 1; i >= 1; i--) {
@@ -1310,6 +1365,7 @@ function readStock_(ss) {
       rack: String(r[6] || ''),
       shopQty: Number(r[7]) || 0,
       updatedAt: String(r[11] || ''),
+      colour: String(r[13] || ''),
     };
   });
 }
@@ -1317,14 +1373,15 @@ function readStock_(ss) {
 function buildStockRow_(item, saleMap, transferMap, nowStr) {
   const id = String(item.id || ('stk_' + Date.now() + '_' + Math.floor(Math.random() * 1000)));
   const model = String(item.modelNumber || '').trim().toUpperCase();
+  const colour = String(item.colour || '').trim().toUpperCase();
   const size = String(item.size || '').trim().toUpperCase();
   const shopQty = Number(item.shopQty) || 0;
   const saleQty = item.saleQty !== undefined
     ? (Number(item.saleQty) || 0)
-    : (size ? (saleMap[model + '||' + size] || 0) : (saleMap[model + '||*ANY*'] || 0));
+    : lookupStockQtyFromMap_(saleMap, model, colour, size);
   const transferQty = item.transferQty !== undefined
     ? (Number(item.transferQty) || 0)
-    : (model ? (size ? (transferMap[model + '||' + size] || 0) : (transferMap[model + '||*ANY*'] || 0)) : 0);
+    : lookupStockQtyFromMap_(transferMap, model, colour, size);
   const sih = shopQty - saleQty - transferQty;
   const diffStatus = (sih < 0 || shopQty < 0) ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
   return [
@@ -1341,6 +1398,7 @@ function buildStockRow_(item, saleMap, transferMap, nowStr) {
     diffStatus,
     String(item.updatedAt || nowStr),
     transferQty,
+    String(item.colour || '').trim(),
   ];
 }
 
@@ -1379,12 +1437,15 @@ function saveStockBatch_(ss, itemsList, options) {
   function indexRow_(idx, row) {
     const rId = String(row[0] || '').trim();
     const rBar = cleanBarcodeToken_(row[2]);
+    const rName = String(row[3] || '').trim().toLowerCase();
     const rMod = String(row[4] || '').trim().toLowerCase();
     const rSize = String(row[5] || '').trim().toLowerCase();
     const rRack = String(row[6] || '').trim().toLowerCase();
+    const rCol = String(row[13] || '').trim().toLowerCase();
+    const variant = rCol ? ('c:' + rCol) : ('n:' + rName);
     if (rId) idxById[rId] = idx;
-    if (rBar) idxByBarSize[rBar + '||' + rSize] = idx;
-    if (rMod) idxByModelSizeRack[rMod + '||' + rSize + '||' + rRack] = idx;
+    if (rBar) idxByBarSize[rBar + '||' + variant + '||' + rSize] = idx;
+    if (rMod) idxByModelSizeRack[rMod + '||' + variant + '||' + rSize + '||' + rRack] = idx;
   }
 
   for (var i = 0; i < existingRows.length; i++) {
@@ -1397,23 +1458,26 @@ function saveStockBatch_(ss, itemsList, options) {
     const rowValues = buildStockRow_(item, saleMap, transferMap, nowStr);
     const itemId = String(rowValues[0]).trim();
     const itemBar = cleanBarcodeToken_(rowValues[2]);
+    const itemName = String(rowValues[3] || '').trim().toLowerCase();
     const itemMod = String(rowValues[4] || '').trim().toLowerCase();
     const itemSize = String(rowValues[5] || '').trim().toLowerCase();
     const itemRack = String(rowValues[6] || '').trim().toLowerCase();
+    const itemCol = String(rowValues[13] || '').trim().toLowerCase();
+    const itemVariant = itemCol ? ('c:' + itemCol) : ('n:' + itemName);
 
     var foundIdx = -1;
     if (itemId && idxById[itemId] !== undefined) {
       foundIdx = idxById[itemId];
-    } else if (itemBar && idxByBarSize[itemBar + '||' + itemSize] !== undefined) {
-      const candidateIdx = idxByBarSize[itemBar + '||' + itemSize];
+    } else if (itemBar && idxByBarSize[itemBar + '||' + itemVariant + '||' + itemSize] !== undefined) {
+      const candidateIdx = idxByBarSize[itemBar + '||' + itemVariant + '||' + itemSize];
       const exMod = String(existingRows[candidateIdx][4] || '').trim().toLowerCase();
       if (!itemMod || !exMod || exMod === itemMod) {
         foundIdx = candidateIdx;
       }
     }
 
-    if (foundIdx < 0 && itemMod && idxByModelSizeRack[itemMod + '||' + itemSize + '||' + itemRack] !== undefined) {
-      const candidateIdx2 = idxByModelSizeRack[itemMod + '||' + itemSize + '||' + itemRack];
+    if (foundIdx < 0 && itemMod && idxByModelSizeRack[itemMod + '||' + itemVariant + '||' + itemSize + '||' + itemRack] !== undefined) {
+      const candidateIdx2 = idxByModelSizeRack[itemMod + '||' + itemVariant + '||' + itemSize + '||' + itemRack];
       const exBar2 = cleanBarcodeToken_(existingRows[candidateIdx2][2]);
       if (!itemBar || !exBar2 || itemBar === exBar2) {
         foundIdx = candidateIdx2;
@@ -1458,6 +1522,15 @@ function deleteStockItem_(ss, payload) {
   return readStock_(ss);
 }
 
+function clearStock_(ss) {
+  const sheet = getStockSheet_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), STOCK_HEADERS.length)).clearContent();
+  }
+  return [];
+}
+
 function refreshUaeStockSheet_(ss) {
   const sheet = ss.getSheetByName(SHEET_UAE_STOCK);
   if (!sheet || sheet.getLastRow() <= 1) return;
@@ -1470,13 +1543,10 @@ function refreshUaeStockSheet_(ss) {
   for (var i = 1; i < rows.length; i++) {
     const model = String(rows[i][4] || '').trim().toUpperCase();
     const size = String(rows[i][5] || '').trim().toUpperCase();
+    const colour = String(rows[i][13] || '').trim().toUpperCase();
     const shopQty = Number(rows[i][7]) || 0;
-    const saleQty = model
-      ? (size ? (saleMap[model + '||' + size] || 0) : (saleMap[model + '||*ANY*'] || 0))
-      : 0;
-    const transferQty = model
-      ? (size ? (transferMap[model + '||' + size] || 0) : (transferMap[model + '||*ANY*'] || 0))
-      : 0;
+    const saleQty = lookupStockQtyFromMap_(saleMap, model, colour, size);
+    const transferQty = lookupStockQtyFromMap_(transferMap, model, colour, size);
     const sih = shopQty - saleQty - transferQty;
     const diffStatus = (sih < 0 || shopQty < 0) ? 'WRONG / MINUS (' + sih + ')' : 'OK (' + sih + ')';
     updates.push([saleQty, sih, diffStatus]);

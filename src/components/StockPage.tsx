@@ -13,7 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { OrderRow, StockItem, TransferRecord } from '../types';
-import { deleteStockItem, saveStockBatchWithSync, saveStockItem } from '../services/sheetService';
+import {
+  clearAllStock,
+  deleteStockItem,
+  saveStockBatchWithSync,
+  saveStockItem,
+} from '../services/sheetService';
+import { compareStockItems } from '../utils/stockSort';
 
 interface StockPageProps {
   orders: OrderRow[];
@@ -37,6 +43,7 @@ interface StockFormState {
   barcode: string;
   itemName: string;
   modelNumber: string;
+  colour: string;
   size: string;
   rack: string;
   shopQty: string;
@@ -48,6 +55,7 @@ const emptyStockForm = (): StockFormState => ({
   barcode: '',
   itemName: '',
   modelNumber: '',
+  colour: '',
   size: '',
   rack: '',
   shopQty: '0',
@@ -64,6 +72,23 @@ function normalizeHeaderKey(header: string): string {
     .replace(/[^A-Z0-9]/g, '');
 }
 
+function lookupStockQty(
+  map: Map<string, number>,
+  model: string,
+  colour: string,
+  size: string
+): number {
+  if (!model) return 0;
+  if (colour) {
+    return size
+      ? map.get(`${model}||${colour}||${size}`) || 0
+      : map.get(`${model}||${colour}||*ANY*`) || 0;
+  }
+  return size
+    ? map.get(`${model}||*ALL*||${size}`) || 0
+    : map.get(`${model}||*ALL*||*ANY*`) || 0;
+}
+
 export const StockPage: React.FC<StockPageProps> = ({
   orders,
   stockItems,
@@ -73,19 +98,24 @@ export const StockPage: React.FC<StockPageProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [colourFilter, setColourFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OK' | 'WRONG'>('ALL');
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<StockFormState>(emptyStockForm);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [showUntracked, setShowUntracked] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Live UAE sales aggregation by Model Number + Size (excludes Cancelled & Returned orders)
-  const { saleByModelSize, saleByModelTotal, soldCombos } = useMemo(() => {
-    const byModelSize = new Map<string, number>();
-    const byModel = new Map<string, number>();
-    const comboMap = new Map<string, { modelNumber: string; size: string; qty: number }>();
+  // Live UAE sales aggregation by Model Number + Colour + Size (excludes Cancelled & Returned orders)
+  const { saleMap, soldCombos } = useMemo(() => {
+    const map = new Map<string, number>();
+    const comboMap = new Map<
+      string,
+      { modelNumber: string; colour: string; size: string; qty: number }
+    >();
 
     for (const row of orders) {
       const status = String(row.hdposSaleStatus || '').trim().toLowerCase();
@@ -97,29 +127,41 @@ export const StockPage: React.FC<StockPageProps> = ({
       const qty = Number(row.qty) || 0;
       if (qty === 0) continue;
 
+      const colour = norm(row.colour);
       const s1 = norm(row.size);
       const s2 = norm(row.hdposSize);
 
-      byModel.set(model, (byModel.get(model) || 0) + qty);
+      map.set(`${model}||*ALL*||*ANY*`, (map.get(`${model}||*ALL*||*ANY*`) || 0) + qty);
+      if (colour) {
+        map.set(`${model}||${colour}||*ANY*`, (map.get(`${model}||${colour}||*ANY*`) || 0) + qty);
+      }
 
       if (s1) {
-        const key1 = `${model}||${s1}`;
-        byModelSize.set(key1, (byModelSize.get(key1) || 0) + qty);
-        const existing1 = comboMap.get(key1);
-        comboMap.set(key1, {
+        map.set(`${model}||*ALL*||${s1}`, (map.get(`${model}||*ALL*||${s1}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${s1}`, (map.get(`${model}||${colour}||${s1}`) || 0) + qty);
+        }
+        const comboKey1 = `${model}||${colour}||${s1}`;
+        const existing1 = comboMap.get(comboKey1);
+        comboMap.set(comboKey1, {
           modelNumber: row.modelNumber.trim(),
+          colour: String(row.colour || '').trim(),
           size: row.size.trim(),
           qty: (existing1?.qty || 0) + qty,
         });
       }
 
       if (s2 && s2 !== s1) {
-        const key2 = `${model}||${s2}`;
-        byModelSize.set(key2, (byModelSize.get(key2) || 0) + qty);
+        map.set(`${model}||*ALL*||${s2}`, (map.get(`${model}||*ALL*||${s2}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${s2}`, (map.get(`${model}||${colour}||${s2}`) || 0) + qty);
+        }
         if (!s1) {
-          const existing2 = comboMap.get(key2);
-          comboMap.set(key2, {
+          const comboKey2 = `${model}||${colour}||${s2}`;
+          const existing2 = comboMap.get(comboKey2);
+          comboMap.set(comboKey2, {
             modelNumber: row.modelNumber.trim(),
+            colour: String(row.colour || '').trim(),
             size: row.hdposSize.trim(),
             qty: (existing2?.qty || 0) + qty,
           });
@@ -127,11 +169,15 @@ export const StockPage: React.FC<StockPageProps> = ({
       }
 
       if (!s1 && !s2) {
-        const keyEmpty = `${model}||`;
-        byModelSize.set(keyEmpty, (byModelSize.get(keyEmpty) || 0) + qty);
-        const existingEmpty = comboMap.get(keyEmpty);
-        comboMap.set(keyEmpty, {
+        map.set(`${model}||*ALL*||`, (map.get(`${model}||*ALL*||`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||`, (map.get(`${model}||${colour}||`) || 0) + qty);
+        }
+        const comboKeyEmpty = `${model}||${colour}||`;
+        const existingEmpty = comboMap.get(comboKeyEmpty);
+        comboMap.set(comboKeyEmpty, {
           modelNumber: row.modelNumber.trim(),
+          colour: String(row.colour || '').trim(),
           size: '',
           qty: (existingEmpty?.qty || 0) + qty,
         });
@@ -139,16 +185,14 @@ export const StockPage: React.FC<StockPageProps> = ({
     }
 
     return {
-      saleByModelSize: byModelSize,
-      saleByModelTotal: byModel,
-      soldCombos: Array.from(comboMap.values()),
+      saleMap: map,
+      soldCombos: Array.from(comboMap.values()).sort(compareStockItems),
     };
   }, [orders]);
 
-  // Live UAE transfers aggregation by Model Number + Size (excludes Returned & Cancelled transfers)
-  const { transferByModelSize, transferByModelTotal } = useMemo(() => {
-    const byModelSize = new Map<string, number>();
-    const byModel = new Map<string, number>();
+  // Live UAE transfers aggregation by Model Number + Colour + Size (excludes Returned & Cancelled transfers)
+  const transferMap = useMemo(() => {
+    const map = new Map<string, number>();
 
     for (const tr of transfers) {
       const status = String(tr.status || '').trim().toLowerCase();
@@ -160,38 +204,38 @@ export const StockPage: React.FC<StockPageProps> = ({
       const qty = Number(tr.qty) || 0;
       if (qty === 0) continue;
 
+      const colour = norm(tr.colour);
       const sizeKey = norm(tr.size);
-      byModel.set(model, (byModel.get(model) || 0) + qty);
+
+      map.set(`${model}||*ALL*||*ANY*`, (map.get(`${model}||*ALL*||*ANY*`) || 0) + qty);
+      if (colour) {
+        map.set(`${model}||${colour}||*ANY*`, (map.get(`${model}||${colour}||*ANY*`) || 0) + qty);
+      }
+
       if (sizeKey) {
-        const key = `${model}||${sizeKey}`;
-        byModelSize.set(key, (byModelSize.get(key) || 0) + qty);
+        map.set(`${model}||*ALL*||${sizeKey}`, (map.get(`${model}||*ALL*||${sizeKey}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${sizeKey}`, (map.get(`${model}||${colour}||${sizeKey}`) || 0) + qty);
+        }
       } else {
-        const keyEmpty = `${model}||`;
-        byModelSize.set(keyEmpty, (byModelSize.get(keyEmpty) || 0) + qty);
+        map.set(`${model}||*ALL*||`, (map.get(`${model}||*ALL*||`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||`, (map.get(`${model}||${colour}||`) || 0) + qty);
+        }
       }
     }
 
-    return {
-      transferByModelSize: byModelSize,
-      transferByModelTotal: byModel,
-    };
+    return map;
   }, [transfers]);
 
   const computedRows = useMemo<ComputedStockRow[]>(() => {
-    return stockItems.map((item) => {
+    const rows = stockItems.map((item) => {
       const modelKey = norm(item.modelNumber);
+      const colourKey = norm(item.colour);
       const sizeKey = norm(item.size);
       const shopQty = Number(item.shopQty) || 0;
-      const saleQty = modelKey
-        ? sizeKey
-          ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-          : saleByModelTotal.get(modelKey) || 0
-        : 0;
-      const transferQty = modelKey
-        ? sizeKey
-          ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-          : transferByModelTotal.get(modelKey) || 0
-        : 0;
+      const saleQty = lookupStockQty(saleMap, modelKey, colourKey, sizeKey);
+      const transferQty = lookupStockQty(transferMap, modelKey, colourKey, sizeKey);
       const sih = shopQty - saleQty - transferQty;
       const isWrong = sih < 0 || shopQty < 0;
       const diffLabel = isWrong
@@ -202,6 +246,7 @@ export const StockPage: React.FC<StockPageProps> = ({
 
       return {
         ...item,
+        colour: String(item.colour || ''),
         shopQty,
         saleQty,
         transferQty,
@@ -210,26 +255,37 @@ export const StockPage: React.FC<StockPageProps> = ({
         diffLabel,
       };
     });
-  }, [stockItems, saleByModelSize, saleByModelTotal, transferByModelSize, transferByModelTotal]);
+
+    return rows.sort(compareStockItems);
+  }, [stockItems, saleMap, transferMap]);
 
   const untrackedSold = useMemo(() => {
-    const trackedKeys = new Set<string>();
+    const trackedExact = new Set<string>();
+    const trackedModelSizeAnyColour = new Set<string>();
     const trackedModelsWithoutSize = new Set<string>();
+
     for (const item of stockItems) {
       const m = norm(item.modelNumber);
+      const c = norm(item.colour);
       const sz = norm(item.size);
       if (!m) continue;
-      if (sz) {
-        trackedKeys.add(`${m}||${sz}`);
-      } else {
+      if (!sz && !c) {
         trackedModelsWithoutSize.add(m);
+      } else if (c) {
+        trackedExact.add(`${m}||${c}||${sz}`);
+      } else {
+        trackedModelSizeAnyColour.add(`${m}||${sz}`);
       }
     }
-    return soldCombos.filter((c) => {
-      const m = norm(c.modelNumber);
-      const sz = norm(c.size);
+
+    return soldCombos.filter((combo) => {
+      const m = norm(combo.modelNumber);
+      const c = norm(combo.colour);
+      const sz = norm(combo.size);
       if (trackedModelsWithoutSize.has(m)) return false;
-      return !trackedKeys.has(`${m}||${sz}`);
+      if (trackedModelSizeAnyColour.has(`${m}||${sz}`)) return false;
+      if (trackedExact.has(`${m}||${c}||${sz}`)) return false;
+      return true;
     });
   }, [stockItems, soldCombos]);
 
@@ -241,10 +297,24 @@ export const StockPage: React.FC<StockPageProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [stockItems]);
 
+  const colourOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of stockItems) {
+      const col = String(item.colour || '').trim();
+      if (col) set.add(col);
+    }
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [stockItems]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return computedRows.filter((row) => {
       if (categoryFilter !== 'ALL' && row.category.trim() !== categoryFilter) {
+        return false;
+      }
+      if (colourFilter !== 'ALL' && row.colour.trim().toLowerCase() !== colourFilter.toLowerCase()) {
         return false;
       }
       if (statusFilter === 'OK' && row.isWrong) return false;
@@ -255,11 +325,12 @@ export const StockPage: React.FC<StockPageProps> = ({
         row.barcode.toLowerCase().includes(q) ||
         row.itemName.toLowerCase().includes(q) ||
         row.modelNumber.toLowerCase().includes(q) ||
+        row.colour.toLowerCase().includes(q) ||
         row.size.toLowerCase().includes(q) ||
         row.rack.toLowerCase().includes(q)
       );
     });
-  }, [computedRows, search, categoryFilter, statusFilter]);
+  }, [computedRows, search, categoryFilter, colourFilter, statusFilter]);
 
   const summary = useMemo(() => {
     let totalShop = 0;
@@ -284,10 +355,11 @@ export const StockPage: React.FC<StockPageProps> = ({
     };
   }, [filteredRows]);
 
-  const handleOpenAdd = (prefill?: { modelNumber?: string; size?: string }) => {
+  const handleOpenAdd = (prefill?: { modelNumber?: string; colour?: string; size?: string }) => {
     setForm({
       ...emptyStockForm(),
       modelNumber: prefill?.modelNumber || '',
+      colour: prefill?.colour || '',
       size: prefill?.size || '',
     });
     setFormOpen(true);
@@ -301,6 +373,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       barcode: row.barcode,
       itemName: row.itemName,
       modelNumber: row.modelNumber,
+      colour: row.colour || '',
       size: row.size,
       rack: row.rack,
       shopQty: String(row.shopQty),
@@ -320,18 +393,10 @@ export const StockPage: React.FC<StockPageProps> = ({
     }
 
     const modelKey = norm(form.modelNumber);
+    const colourKey = norm(form.colour);
     const sizeKey = norm(form.size);
-    const saleQty = modelKey
-      ? sizeKey
-        ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-        : saleByModelTotal.get(modelKey) || 0
-      : 0;
-
-    const transferQty = modelKey
-      ? sizeKey
-        ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-        : transferByModelTotal.get(modelKey) || 0
-      : 0;
+    const saleQty = lookupStockQty(saleMap, modelKey, colourKey, sizeKey);
+    const transferQty = lookupStockQty(transferMap, modelKey, colourKey, sizeKey);
 
     const payload: StockItem & { saleQty?: number; transferQty?: number } = {
       id: form.id || `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -339,6 +404,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       barcode: form.barcode.trim(),
       itemName: form.itemName.trim(),
       modelNumber: form.modelNumber.trim(),
+      colour: form.colour.trim(),
       size: form.size.trim(),
       rack: form.rack.trim(),
       shopQty: Number(form.shopQty) || 0,
@@ -353,7 +419,7 @@ export const StockPage: React.FC<StockPageProps> = ({
     setFormOpen(false);
     setNotice({
       ok: true,
-      text: `Saved ${payload.modelNumber || payload.itemName || payload.barcode} (Size: ${payload.size || 'Free'}) to Stock & syncing to Google Sheet.`,
+      text: `Saved ${payload.modelNumber || payload.itemName || payload.barcode}${payload.colour ? ` · ${payload.colour}` : ''} (Size: ${payload.size || 'Free'}) to Stock & syncing to Google Sheet.`,
     });
   };
 
@@ -364,6 +430,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       barcode: row.barcode,
       itemName: row.itemName,
       modelNumber: row.modelNumber,
+      colour: row.colour || '',
       size: row.size,
       rack: row.rack,
       shopQty: newQty,
@@ -380,8 +447,25 @@ export const StockPage: React.FC<StockPageProps> = ({
     onStockUpdated(next);
     setNotice({
       ok: true,
-      text: `Deleted ${row.modelNumber || row.itemName || row.barcode} from Stock.`,
+      text: `Deleted ${row.modelNumber || row.itemName || row.barcode}${row.colour ? ` (${row.colour})` : ''} from Stock.`,
     });
+  };
+
+  const handleConfirmClearAll = async () => {
+    setClearingAll(true);
+    try {
+      const res = await clearAllStock();
+      onStockUpdated([]);
+      setConfirmClearAll(false);
+      setNotice({
+        ok: true,
+        text: res.syncedToSheet
+          ? 'All UAE Stock rows cleared from app & Google Sheet UAE_Stock.'
+          : `Cleared local UAE Stock rows.${res.message ? ` (${res.message})` : ''}`,
+      });
+    } finally {
+      setClearingAll(false);
+    }
   };
 
   const handleDownloadSample = () => {
@@ -391,18 +475,50 @@ export const StockPage: React.FC<StockPageProps> = ({
         BARCODE: '89010001',
         ITEMNAME: 'Embroidered Jalabiya',
         'MODEL NUMBER': 'SP-101',
+        COLOUR: 'Black',
+        SIZE: 'XS',
+        RACK: 'R-01',
+        'SHOP QTY': 5,
+      },
+      {
+        CATEGORY: 'Ladies Jalabiya',
+        BARCODE: '89010002',
+        ITEMNAME: 'Embroidered Jalabiya',
+        'MODEL NUMBER': 'SP-101',
+        COLOUR: 'Black',
         SIZE: 'S',
         RACK: 'R-01',
+        'SHOP QTY': 8,
+      },
+      {
+        CATEGORY: 'Ladies Jalabiya',
+        BARCODE: '89010003',
+        ITEMNAME: 'Embroidered Jalabiya',
+        'MODEL NUMBER': 'SP-101',
+        COLOUR: 'Maroon',
+        SIZE: 'S',
+        RACK: 'R-01',
+        'SHOP QTY': 6,
+      },
+      {
+        CATEGORY: 'Ladies Abaya',
+        BARCODE: '89010004',
+        ITEMNAME: 'Classic Crepe Abaya',
+        'MODEL NUMBER': 'SP-102',
+        COLOUR: 'Navy',
+        SIZE: '52',
+        RACK: 'R-02',
         'SHOP QTY': 10,
       },
       {
         CATEGORY: 'Ladies Abaya',
-        BARCODE: '89010002',
-        ITEMNAME: 'Classic Black Abaya',
+        BARCODE: '89010005',
+        ITEMNAME: 'Classic Crepe Abaya',
         'MODEL NUMBER': 'SP-102',
-        SIZE: 'M',
+        COLOUR: 'Navy',
+        SIZE: '54',
         RACK: 'R-02',
-        'SHOP QTY': 15,
+        'SHOP QTY': 12,
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleData);
@@ -417,6 +533,7 @@ export const StockPage: React.FC<StockPageProps> = ({
       BARCODE: row.barcode,
       ITEMNAME: row.itemName,
       'MODEL NUMBER': row.modelNumber,
+      COLOUR: row.colour,
       SIZE: row.size,
       RACK: row.rack,
       'SHOP QTY': row.shopQty,
@@ -469,6 +586,13 @@ export const StockPage: React.FC<StockPageProps> = ({
         'MODELNUMBER',
         'MODELNO',
         'MODEL',
+        'COLOUR',
+        'COLOR',
+        'COL',
+        'COLR',
+        'SHADE',
+        'COLOURNAME',
+        'COLORNAME',
         'SIZE',
         'HDPOSSIZE',
         'RACK',
@@ -548,6 +672,7 @@ export const StockPage: React.FC<StockPageProps> = ({
         const barcode = getField('BARCODE', 'BARCODENO', 'BARCODEID', 'EAN', 'UPC', 'CODE', 'SKU');
         const itemName = getField('ITEMNAME', 'ITEM', 'PRODUCTNAME', 'PRODUCT', 'DESCRIPTION', 'DESC', 'NAME');
         const modelNumber = getField('MODELNUMBER', 'MODELNO', 'MODEL', 'STYLE', 'STYLENO', 'DESIGN', 'DESIGNNO', 'ARTICLENO');
+        const colour = getField('COLOUR', 'COLOR', 'COL', 'COLR', 'SHADE', 'COLOURNAME', 'COLORNAME', 'COLORWAY');
         const size = getField('SIZE', 'HDPOSSIZE', 'SIZES', 'SZ');
         const rack = getField('RACK', 'RACKNO', 'LOCATION', 'BIN', 'SHELF');
         const shopQtyStr = getField(
@@ -566,40 +691,37 @@ export const StockPage: React.FC<StockPageProps> = ({
         );
         const shopQty = parseQtyVal(shopQtyStr);
 
-        if (!category && !barcode && !itemName && !modelNumber && !size) continue;
+        if (!category && !barcode && !itemName && !modelNumber && !colour && !size) continue;
         validExcelRows += 1;
 
         const barTok = cleanBarToken(barcode);
         const modTok = modelNumber.trim().toLowerCase();
+        const colTok = colour.trim().toLowerCase();
         const sizeTok = size.trim().toLowerCase();
         const rackTok = rack.trim().toLowerCase();
+        const nameTok = itemName.trim().toLowerCase();
+        const variantTok = colTok ? `COL::${colTok}` : `ITEM::${nameTok}`;
 
         const dedupKey = barTok
-          ? `BAR::${barTok}||MOD::${modTok}||SIZE::${sizeTok}`
+          ? `BAR::${barTok}||MOD::${modTok}||${variantTok}||SIZE::${sizeTok}`
           : modTok
-            ? `MOD::${modTok}||SIZE::${sizeTok}||RACK::${rackTok}`
-            : `ITEM::${itemName.trim().toLowerCase()}||SIZE::${sizeTok}||RACK::${rackTok}||ROW::${i}`;
+            ? `MOD::${modTok}||${variantTok}||SIZE::${sizeTok}||RACK::${rackTok}`
+            : `ITEM::${nameTok}||${variantTok}||SIZE::${sizeTok}||RACK::${rackTok}||ROW::${i}`;
 
         const existingAgg = aggregatedMap.get(dedupKey);
         if (existingAgg) {
           existingAgg.shopQty += shopQty;
           if (!existingAgg.category && category) existingAgg.category = category;
           if (!existingAgg.itemName && itemName) existingAgg.itemName = itemName;
+          if (!existingAgg.colour && colour) existingAgg.colour = colour;
           if (!existingAgg.rack && rack) existingAgg.rack = rack;
           if (!existingAgg.barcode && barcode) existingAgg.barcode = barcode;
         } else {
           const modelKey = norm(modelNumber);
+          const colourKey = norm(colour);
           const sizeKey = norm(size);
-          const saleQty = modelKey
-            ? sizeKey
-              ? saleByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-              : saleByModelTotal.get(modelKey) || 0
-            : 0;
-          const transferQty = modelKey
-            ? sizeKey
-              ? transferByModelSize.get(`${modelKey}||${sizeKey}`) || 0
-              : transferByModelTotal.get(modelKey) || 0
-            : 0;
+          const saleQty = lookupStockQty(saleMap, modelKey, colourKey, sizeKey);
+          const transferQty = lookupStockQty(transferMap, modelKey, colourKey, sizeKey);
 
           aggregatedMap.set(dedupKey, {
             id: `stk_imp_${Date.now()}_${i}`,
@@ -607,6 +729,7 @@ export const StockPage: React.FC<StockPageProps> = ({
             barcode,
             itemName,
             modelNumber,
+            colour,
             size,
             rack,
             shopQty,
@@ -617,11 +740,11 @@ export const StockPage: React.FC<StockPageProps> = ({
         }
       }
 
-      const parsedItems = Array.from(aggregatedMap.values());
+      const parsedItems = Array.from(aggregatedMap.values()).sort(compareStockItems);
       if (parsedItems.length === 0) {
         setNotice({
           ok: false,
-          text: 'Could not find matching columns (CATEGORY, BARCODE, ITEMNAME, MODEL NUMBER, SIZE, RACK, SHOP QTY).',
+          text: 'Could not find matching columns (CATEGORY, BARCODE, ITEMNAME, MODEL NUMBER, COLOUR, SIZE, RACK, SHOP QTY).',
         });
         return;
       }
@@ -735,7 +858,7 @@ export const StockPage: React.FC<StockPageProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search model, barcode, item, size, rack..."
+                placeholder="Search model, colour, size, barcode, rack..."
                 className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               />
             </div>
@@ -752,6 +875,21 @@ export const StockPage: React.FC<StockPageProps> = ({
                 </option>
               ))}
             </select>
+
+            {colourOptions.length > 0 && (
+              <select
+                value={colourFilter}
+                onChange={(e) => setColourFilter(e.target.value)}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="ALL">All Colours</option>
+                {colourOptions.map((col) => (
+                  <option key={col} value={col}>
+                    {col}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               value={statusFilter}
@@ -798,6 +936,38 @@ export const StockPage: React.FC<StockPageProps> = ({
               <Download className="h-3.5 w-3.5" />
               <span>Export Excel</span>
             </button>
+            {stockItems.length > 0 && !confirmClearAll && (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
+                title="Clear all UAE stock rows before re-importing"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Clear All</span>
+              </button>
+            )}
+            {confirmClearAll && (
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1">
+                <span className="text-[11px] font-bold text-red-800">Delete all stock?</span>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={handleConfirmClearAll}
+                  className="rounded bg-red-700 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-red-800 disabled:opacity-60"
+                >
+                  {clearingAll ? 'Clearing...' : 'Yes, Clear'}
+                </button>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={() => setConfirmClearAll(false)}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => handleOpenAdd()}
@@ -840,7 +1010,7 @@ export const StockPage: React.FC<StockPageProps> = ({
           <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-amber-900">
-                {untrackedSold.length} sold Model + Size item(s) in UAE Orders are not added in Stock yet.
+                {untrackedSold.length} sold Model + Colour + Size item(s) in UAE Orders are not added in Stock yet.
               </span>
               <button
                 type="button"
@@ -854,14 +1024,21 @@ export const StockPage: React.FC<StockPageProps> = ({
               <div className="mt-2 flex flex-wrap gap-2">
                 {untrackedSold.slice(0, 30).map((u, idx) => (
                   <button
-                    key={`${u.modelNumber}_${u.size}_${idx}`}
+                    key={`${u.modelNumber}_${u.colour}_${u.size}_${idx}`}
                     type="button"
-                    onClick={() => handleOpenAdd({ modelNumber: u.modelNumber, size: u.size })}
+                    onClick={() =>
+                      handleOpenAdd({
+                        modelNumber: u.modelNumber,
+                        colour: u.colour,
+                        size: u.size,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:border-blue-500 hover:bg-blue-50"
                   >
                     <Plus className="h-3 w-3 text-blue-600" />
                     <span>
-                      {u.modelNumber} ({u.size || 'No Size'}) &middot; Sold: {u.qty}
+                      {u.modelNumber}
+                      {u.colour ? ` · ${u.colour}` : ''} ({u.size || 'No Size'}) &middot; Sold: {u.qty}
                     </span>
                   </button>
                 ))}
@@ -892,7 +1069,7 @@ export const StockPage: React.FC<StockPageProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Category
@@ -947,13 +1124,26 @@ export const StockPage: React.FC<StockPageProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Colour
+                </label>
+                <input
+                  type="text"
+                  value={form.colour}
+                  onChange={(e) => setForm((p) => ({ ...p, colour: e.target.value }))}
+                  placeholder="Black / Maroon / Navy"
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Size
                 </label>
                 <input
                   type="text"
                   value={form.size}
                   onChange={(e) => setForm((p) => ({ ...p, size: e.target.value }))}
-                  placeholder="S / M / L / XL"
+                  placeholder="XS-3XL / 52-60 / 1-6"
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 uppercase"
                 />
               </div>
@@ -1016,6 +1206,7 @@ export const StockPage: React.FC<StockPageProps> = ({
               <th className="px-3 py-2.5">Barcode</th>
               <th className="px-3 py-2.5">Item Name</th>
               <th className="px-3 py-2.5">Model Number</th>
+              <th className="px-3 py-2.5">Colour</th>
               <th className="px-3 py-2.5 text-center">Size</th>
               <th className="px-3 py-2.5 text-center">Rack</th>
               <th className="px-3 py-2.5 text-center">Shop Qty</th>
@@ -1029,13 +1220,13 @@ export const StockPage: React.FC<StockPageProps> = ({
           <tbody className="divide-y divide-slate-200">
             {loading && stockItems.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={13} className="px-4 py-10 text-center text-slate-500">
                   Loading UAE Stock...
                 </td>
               </tr>
             ) : filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={13} className="px-4 py-10 text-center text-slate-500">
                   No stock items found. Click <strong>Add Stock</strong> or <strong>Import Excel</strong> to get started.
                 </td>
               </tr>
@@ -1054,6 +1245,9 @@ export const StockPage: React.FC<StockPageProps> = ({
                   <td className="px-3 py-2 font-bold text-slate-900">
                     {row.modelNumber || '—'}
                   </td>
+                  <td className="px-3 py-2 font-semibold text-slate-700">
+                    {row.colour || '—'}
+                  </td>
                   <td className="px-3 py-2 text-center font-bold text-slate-800 uppercase">
                     {row.size || '—'}
                   </td>
@@ -1068,7 +1262,7 @@ export const StockPage: React.FC<StockPageProps> = ({
                       onChange={(e) =>
                         handleQuickShopQtyChange(row, Number(e.target.value) || 0)
                       }
-                      aria-label={`Shop Qty for ${row.modelNumber} ${row.size}`}
+                      aria-label={`Shop Qty for ${row.modelNumber} ${row.colour} ${row.size}`}
                       className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
                     />
                   </td>

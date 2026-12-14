@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { OrderRow, StockItem, TransferRecord } from '../types';
 import { deleteTransfer, saveTransfer } from '../services/sheetService';
+import { compareStockItems } from '../utils/stockSort';
 
 interface TransferPageProps {
   stockItems: StockItem[];
@@ -34,6 +35,7 @@ interface TransferFormState {
   category: string;
   itemName: string;
   modelNumber: string;
+  colour: string;
   size: string;
   qty: string;
   note: string;
@@ -52,6 +54,7 @@ interface QtyLimitPopupState {
   enteredQty: number;
   availableQty: number;
   modelNumber: string;
+  colour: string;
   size: string;
 }
 
@@ -100,6 +103,23 @@ function suggestNextTransferNo(
   return `${prefix}-${String(maxNum + 1).padStart(4, '0')}`;
 }
 
+function lookupStockQty(
+  map: Map<string, number>,
+  model: string,
+  colour: string,
+  size: string
+): number {
+  if (!model) return 0;
+  if (colour) {
+    return size
+      ? map.get(`${model}||${colour}||${size}`) || 0
+      : map.get(`${model}||${colour}||*ANY*`) || 0;
+  }
+  return size
+    ? map.get(`${model}||*ALL*||${size}`) || 0
+    : map.get(`${model}||*ALL*||*ANY*`) || 0;
+}
+
 export const TransferPage: React.FC<TransferPageProps> = ({
   stockItems,
   orders,
@@ -128,6 +148,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     category: '',
     itemName: '',
     modelNumber: '',
+    colour: '',
     size: '',
     qty: '1',
     note: '',
@@ -160,10 +181,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     }, 20);
   };
 
-  // Aggregate active UAE sales and transfers to compute live SIH
-  const { saleByModelSize, saleByModelTotal } = useMemo(() => {
-    const byModelSize = new Map<string, number>();
-    const byModel = new Map<string, number>();
+  // Aggregate active UAE sales and transfers to compute live SIH per Model + Colour + Size
+  const saleMap = useMemo(() => {
+    const map = new Map<string, number>();
     for (const row of orders) {
       const st = String(row.hdposSaleStatus || '').trim().toLowerCase();
       if (st === 'cancelled' || st === 'returned') continue;
@@ -171,19 +191,39 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       if (!model) continue;
       const qty = Number(row.qty) || 0;
       if (!qty) continue;
+      const colour = norm(row.colour);
       const s1 = norm(row.size);
       const s2 = norm(row.hdposSize);
-      byModel.set(model, (byModel.get(model) || 0) + qty);
-      if (s1) byModelSize.set(`${model}||${s1}`, (byModelSize.get(`${model}||${s1}`) || 0) + qty);
-      if (s2 && s2 !== s1) byModelSize.set(`${model}||${s2}`, (byModelSize.get(`${model}||${s2}`) || 0) + qty);
-      if (!s1 && !s2) byModelSize.set(`${model}||`, (byModelSize.get(`${model}||`) || 0) + qty);
+
+      map.set(`${model}||*ALL*||*ANY*`, (map.get(`${model}||*ALL*||*ANY*`) || 0) + qty);
+      if (colour) {
+        map.set(`${model}||${colour}||*ANY*`, (map.get(`${model}||${colour}||*ANY*`) || 0) + qty);
+      }
+
+      if (s1) {
+        map.set(`${model}||*ALL*||${s1}`, (map.get(`${model}||*ALL*||${s1}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${s1}`, (map.get(`${model}||${colour}||${s1}`) || 0) + qty);
+        }
+      }
+      if (s2 && s2 !== s1) {
+        map.set(`${model}||*ALL*||${s2}`, (map.get(`${model}||*ALL*||${s2}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${s2}`, (map.get(`${model}||${colour}||${s2}`) || 0) + qty);
+        }
+      }
+      if (!s1 && !s2) {
+        map.set(`${model}||*ALL*||`, (map.get(`${model}||*ALL*||`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||`, (map.get(`${model}||${colour}||`) || 0) + qty);
+        }
+      }
     }
-    return { saleByModelSize: byModelSize, saleByModelTotal: byModel };
+    return map;
   }, [orders]);
 
-  const { transferByModelSize, transferByModelTotal } = useMemo(() => {
-    const byModelSize = new Map<string, number>();
-    const byModel = new Map<string, number>();
+  const transferMap = useMemo(() => {
+    const map = new Map<string, number>();
     for (const tr of transfers) {
       if (form.id && tr.id === form.id) continue;
       const st = String(tr.status || '').trim().toLowerCase();
@@ -192,34 +232,51 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       if (!model) continue;
       const qty = Number(tr.qty) || 0;
       if (!qty) continue;
+      const colour = norm(tr.colour);
       const sizeKey = norm(tr.size);
-      byModel.set(model, (byModel.get(model) || 0) + qty);
+
+      map.set(`${model}||*ALL*||*ANY*`, (map.get(`${model}||*ALL*||*ANY*`) || 0) + qty);
+      if (colour) {
+        map.set(`${model}||${colour}||*ANY*`, (map.get(`${model}||${colour}||*ANY*`) || 0) + qty);
+      }
+
       if (sizeKey) {
-        byModelSize.set(`${model}||${sizeKey}`, (byModelSize.get(`${model}||${sizeKey}`) || 0) + qty);
+        map.set(`${model}||*ALL*||${sizeKey}`, (map.get(`${model}||*ALL*||${sizeKey}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${sizeKey}`, (map.get(`${model}||${colour}||${sizeKey}`) || 0) + qty);
+        }
       } else {
-        byModelSize.set(`${model}||`, (byModelSize.get(`${model}||`) || 0) + qty);
+        map.set(`${model}||*ALL*||`, (map.get(`${model}||*ALL*||`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||`, (map.get(`${model}||${colour}||`) || 0) + qty);
+        }
       }
     }
-    return { transferByModelSize: byModelSize, transferByModelTotal: byModel };
+    return map;
   }, [transfers, form.id]);
 
   const stockWithLiveSih = useMemo<StockLiveItem[]>(() => {
-    return stockItems.map((item) => {
+    const list = stockItems.map((item) => {
       const m = norm(item.modelNumber);
+      const c = norm(item.colour);
       const s = norm(item.size);
       const shopQty = Number(item.shopQty) || 0;
-      const saleQty = m ? (s ? saleByModelSize.get(`${m}||${s}`) || 0 : saleByModelTotal.get(m) || 0) : 0;
-      const transferQty = m
-        ? s
-          ? transferByModelSize.get(`${m}||${s}`) || 0
-          : transferByModelTotal.get(m) || 0
-        : 0;
+      const saleQty = lookupStockQty(saleMap, m, c, s);
+      const transferQty = lookupStockQty(transferMap, m, c, s);
       const sih = shopQty - saleQty - transferQty;
-      return { ...item, shopQty, saleQty, transferQty, sih };
+      return {
+        ...item,
+        colour: String(item.colour || ''),
+        shopQty,
+        saleQty,
+        transferQty,
+        sih,
+      };
     });
-  }, [stockItems, saleByModelSize, saleByModelTotal, transferByModelSize, transferByModelTotal]);
+    return list.sort(compareStockItems);
+  }, [stockItems, saleMap, transferMap]);
 
-  // Stock matches for the currently typed Model Number (exact first, then partial)
+  // Stock matches for the currently typed Model Number (exact first, then partial) — all colours & sizes sorted
   const modelStockSizes = useMemo<StockLiveItem[]>(() => {
     const mKey = norm(form.modelNumber);
     if (!mKey) return [];
@@ -227,12 +284,13 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     if (exact.length > 0) return exact;
     return stockWithLiveSih
       .filter((s) => norm(s.modelNumber).includes(mKey))
-      .slice(0, 12);
+      .slice(0, 36);
   }, [stockWithLiveSih, form.modelNumber]);
 
   const matchedStockPreview = useMemo<StockLiveItem | null>(() => {
     const barcodeKey = norm(form.barcode);
     const modelKey = norm(form.modelNumber);
+    const colourKey = norm(form.colour);
     const sizeKey = norm(form.size);
     if (!barcodeKey && !modelKey) return null;
 
@@ -241,31 +299,47 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       if (
         byId &&
         (!modelKey || norm(byId.modelNumber) === modelKey) &&
+        (!colourKey || norm(byId.colour) === colourKey) &&
         (!sizeKey || norm(byId.size) === sizeKey)
       ) {
         return byId;
       }
     }
 
-    if (modelKey && sizeKey) {
+    if (modelKey && colourKey && sizeKey) {
       const exact = stockWithLiveSih.find(
-        (s) => norm(s.modelNumber) === modelKey && norm(s.size) === sizeKey
+        (s) =>
+          norm(s.modelNumber) === modelKey &&
+          norm(s.colour) === colourKey &&
+          norm(s.size) === sizeKey
       );
       if (exact) return exact;
     }
 
-    if (barcodeKey) {
-      const byBar = stockWithLiveSih.find((s) => norm(s.barcode) === barcodeKey);
-      if (byBar && (!sizeKey || norm(byBar.size) === sizeKey)) return byBar;
+    if (modelKey && sizeKey && !colourKey) {
+      const sizeMatches = stockWithLiveSih.filter(
+        (s) => norm(s.modelNumber) === modelKey && norm(s.size) === sizeKey
+      );
+      if (sizeMatches.length === 1) return sizeMatches[0];
     }
 
-    if (modelKey && !sizeKey) {
+    if (barcodeKey) {
+      const barMatches = stockWithLiveSih.filter(
+        (s) =>
+          norm(s.barcode) === barcodeKey &&
+          (!colourKey || norm(s.colour) === colourKey) &&
+          (!sizeKey || norm(s.size) === sizeKey)
+      );
+      if (barMatches.length === 1) return barMatches[0];
+    }
+
+    if (modelKey && !sizeKey && !colourKey) {
       const modelRows = stockWithLiveSih.filter((s) => norm(s.modelNumber) === modelKey);
       if (modelRows.length === 1) return modelRows[0];
     }
 
     return null;
-  }, [stockWithLiveSih, selectedStockId, form.barcode, form.modelNumber, form.size]);
+  }, [stockWithLiveSih, selectedStockId, form.barcode, form.modelNumber, form.colour, form.size]);
 
   const shopSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -283,7 +357,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     for (const o of orders) {
       if (o.modelNumber.trim()) set.add(o.modelNumber.trim());
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    );
   }, [stockItems, orders]);
 
   const filteredTransfers = useMemo(() => {
@@ -299,6 +375,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
         tr.category.toLowerCase().includes(q) ||
         tr.itemName.toLowerCase().includes(q) ||
         tr.modelNumber.toLowerCase().includes(q) ||
+        String(tr.colour || '').toLowerCase().includes(q) ||
         tr.size.toLowerCase().includes(q) ||
         tr.note.toLowerCase().includes(q)
       );
@@ -337,6 +414,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       category: '',
       itemName: '',
       modelNumber: '',
+      colour: '',
       size: '',
       qty: '1',
       note: '',
@@ -353,6 +431,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       category: item.category || '',
       itemName: item.itemName || '',
       modelNumber: item.modelNumber || prev.modelNumber,
+      colour: item.colour || '',
       size: item.size || '',
     }));
     if (shouldFocusQty) {
@@ -362,8 +441,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
 
   const handleBarcodeChange = (val: string) => {
     const clean = norm(val);
-    const match = clean ? stockWithLiveSih.find((s) => norm(s.barcode) === clean) : undefined;
-    if (match) {
+    const matches = clean ? stockWithLiveSih.filter((s) => norm(s.barcode) === clean) : [];
+    if (matches.length === 1) {
+      const match = matches[0];
       setSelectedStockId(match.id);
       setForm((prev) => ({
         ...prev,
@@ -371,9 +451,21 @@ export const TransferPage: React.FC<TransferPageProps> = ({
         category: match.category,
         itemName: match.itemName,
         modelNumber: match.modelNumber,
+        colour: match.colour || '',
         size: match.size,
       }));
       focusTransferQty();
+    } else if (matches.length > 1) {
+      setSelectedStockId('');
+      setForm((prev) => ({
+        ...prev,
+        barcode: val,
+        category: matches[0].category || prev.category,
+        itemName: matches[0].itemName || prev.itemName,
+        modelNumber: matches[0].modelNumber || prev.modelNumber,
+        colour: '',
+        size: '',
+      }));
     } else {
       setSelectedStockId('');
       setForm((prev) => ({ ...prev, barcode: val }));
@@ -387,6 +479,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       setForm((prev) => ({
         ...prev,
         modelNumber: nextModel,
+        colour: '',
         size: '',
         barcode: '',
         category: '',
@@ -402,6 +495,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       setForm((prev) => ({
         ...prev,
         modelNumber: only.modelNumber || nextModel,
+        colour: only.colour || '',
         size: only.size,
         barcode: only.barcode,
         category: only.category,
@@ -412,17 +506,26 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     }
 
     if (exactRows.length > 1) {
+      const cKey = norm(form.colour);
       const sKey = norm(form.size);
-      const sizeMatch = sKey ? exactRows.find((s) => norm(s.size) === sKey) : undefined;
-      if (sizeMatch) {
-        setSelectedStockId(sizeMatch.id);
+      const fullMatches =
+        cKey && sKey
+          ? exactRows.filter((s) => norm(s.colour) === cKey && norm(s.size) === sKey)
+          : sKey && !cKey
+            ? exactRows.filter((s) => norm(s.size) === sKey)
+            : [];
+
+      if (fullMatches.length === 1) {
+        const hit = fullMatches[0];
+        setSelectedStockId(hit.id);
         setForm((prev) => ({
           ...prev,
-          modelNumber: sizeMatch.modelNumber || nextModel,
-          size: sizeMatch.size,
-          barcode: sizeMatch.barcode,
-          category: sizeMatch.category,
-          itemName: sizeMatch.itemName,
+          modelNumber: hit.modelNumber || nextModel,
+          colour: hit.colour || '',
+          size: hit.size,
+          barcode: hit.barcode,
+          category: hit.category,
+          itemName: hit.itemName,
         }));
         focusTransferQty();
       } else {
@@ -430,6 +533,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
         setForm((prev) => ({
           ...prev,
           modelNumber: nextModel,
+          colour: '',
           size: '',
           barcode: '',
           category: exactRows[0].category || prev.category,
@@ -443,14 +547,66 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     setForm((prev) => ({ ...prev, modelNumber: nextModel }));
   };
 
+  const handleColourChange = (nextColour: string) => {
+    const mKey = norm(form.modelNumber);
+    const cKey = norm(nextColour);
+    const sKey = norm(form.size);
+
+    const exactMatch =
+      mKey && cKey && sKey
+        ? stockWithLiveSih.find(
+            (s) =>
+              norm(s.modelNumber) === mKey &&
+              norm(s.colour) === cKey &&
+              norm(s.size) === sKey
+          )
+        : mKey && cKey
+          ? (() => {
+              const colRows = stockWithLiveSih.filter(
+                (s) => norm(s.modelNumber) === mKey && norm(s.colour) === cKey
+              );
+              return colRows.length === 1 ? colRows[0] : undefined;
+            })()
+          : undefined;
+
+    if (exactMatch) {
+      setSelectedStockId(exactMatch.id);
+      setForm((prev) => ({
+        ...prev,
+        colour: exactMatch.colour || nextColour,
+        size: exactMatch.size || prev.size,
+        barcode: exactMatch.barcode || prev.barcode,
+        category: exactMatch.category || prev.category,
+        itemName: exactMatch.itemName || prev.itemName,
+      }));
+      focusTransferQty();
+    } else {
+      setSelectedStockId('');
+      setForm((prev) => ({ ...prev, colour: nextColour }));
+    }
+  };
+
   const handleSizeChange = (nextSize: string) => {
     const mKey = norm(form.modelNumber);
+    const cKey = norm(form.colour);
     const sKey = norm(nextSize);
+
     const match =
       mKey && sKey
-        ? stockWithLiveSih.find(
-            (s) => norm(s.modelNumber) === mKey && norm(s.size) === sKey
-          )
+        ? (() => {
+            if (cKey) {
+              return stockWithLiveSih.find(
+                (s) =>
+                  norm(s.modelNumber) === mKey &&
+                  norm(s.colour) === cKey &&
+                  norm(s.size) === sKey
+              );
+            }
+            const candidates = stockWithLiveSih.filter(
+              (s) => norm(s.modelNumber) === mKey && norm(s.size) === sKey
+            );
+            return candidates.length === 1 ? candidates[0] : undefined;
+          })()
         : undefined;
 
     if (match) {
@@ -458,6 +614,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       setForm((prev) => ({
         ...prev,
         size: match.size || nextSize,
+        colour: match.colour || prev.colour,
         barcode: match.barcode || prev.barcode,
         category: match.category || prev.category,
         itemName: match.itemName || prev.itemName,
@@ -506,6 +663,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
         enteredQty: qtyNum,
         availableQty: matchedStockPreview.sih,
         modelNumber: matchedStockPreview.modelNumber || form.modelNumber,
+        colour: matchedStockPreview.colour || form.colour,
         size: matchedStockPreview.size || form.size,
       });
       return;
@@ -520,6 +678,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       category: form.category.trim(),
       itemName: form.itemName.trim(),
       modelNumber: form.modelNumber.trim(),
+      colour: form.colour.trim(),
       size: form.size.trim(),
       qty: qtyNum,
       note: form.note.trim(),
@@ -534,8 +693,8 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     setNotice({
       ok: true,
       text: isEdit
-        ? `Updated ${record.transferNo} (${record.modelNumber} ${record.size ? `Size ${record.size}` : ''} x${record.qty}) & updated Stock SIH.`
-        : `${record.transferNo}: Transferred ${record.qty} pc(s) of ${record.modelNumber} (${record.size || 'Free'}) to ${record.toShop}. Stock SIH updated.`,
+        ? `Updated ${record.transferNo} (${record.modelNumber}${record.colour ? ` · ${record.colour}` : ''} ${record.size ? `Size ${record.size}` : ''} x${record.qty}) & updated Stock SIH.`
+        : `${record.transferNo}: Transferred ${record.qty} pc(s) of ${record.modelNumber}${record.colour ? ` · ${record.colour}` : ''} (${record.size || 'Free'}) to ${record.toShop}. Stock SIH updated.`,
     });
   };
 
@@ -551,6 +710,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       category: tr.category,
       itemName: tr.itemName,
       modelNumber: tr.modelNumber,
+      colour: tr.colour || '',
       size: tr.size,
       qty: String(tr.qty),
       note: tr.note,
@@ -612,6 +772,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       BARCODE: tr.barcode,
       ITEMNAME: tr.itemName,
       'MODEL NUMBER': tr.modelNumber,
+      COLOUR: tr.colour || '',
       SIZE: tr.size,
       QTY: tr.qty,
       STATUS: tr.status,
@@ -687,7 +848,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search SO/SOR/SOC no, shop, model, barcode..."
+                placeholder="Search SO/SOR/SOC no, shop, model, colour, barcode..."
                 className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
               />
             </div>
@@ -793,12 +954,13 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                       setSelectedStockId('');
                     }
                   }}
-                  className="rounded border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 max-w-xs"
+                  className="rounded border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 max-w-sm"
                 >
                   <option value="">Quick Pick from UAE Stock...</option>
                   {stockWithLiveSih.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.modelNumber || s.barcode} ({s.size || 'Free'}) — {s.itemName || s.category || 'Item'} [Avail: {s.sih}]
+                      {s.modelNumber || s.barcode}
+                      {s.colour ? ` · ${s.colour}` : ''} ({s.size || 'Free'}) — {s.itemName || s.category || 'Item'} [Avail: {s.sih}]
                     </option>
                   ))}
                 </select>
@@ -899,18 +1061,18 @@ export const TransferPage: React.FC<TransferPageProps> = ({
               </div>
             </div>
 
-            {/* Available Sizes & Qty from UAE Stock for searched Model */}
+            {/* Available Colours, Sizes & Qty from UAE Stock for searched Model */}
             {form.modelNumber.trim() && (
               <div className="rounded border border-slate-200 bg-white p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
                     <PackageCheck className="h-4 w-4 text-blue-700" />
                     <span>
-                      Available Sizes &amp; Stock for &ldquo;{form.modelNumber.trim()}&rdquo;
+                      Available Colours &amp; Sizes for &ldquo;{form.modelNumber.trim()}&rdquo;
                     </span>
                   </span>
                   <span className="text-[11px] font-medium text-slate-500">
-                    Click a size to auto-fill Size, Barcode, Category &amp; Item Name
+                    Click a Colour + Size card to auto-fill details
                   </span>
                 </div>
 
@@ -919,11 +1081,12 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                     No matching items found in UAE Stock for this Model Number. You can still enter fields manually.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 max-h-56 overflow-y-auto pr-1">
                     {modelStockSizes.map((s) => {
                       const isSelected =
                         matchedStockPreview?.id === s.id ||
                         (norm(form.modelNumber) === norm(s.modelNumber) &&
+                          norm(form.colour) === norm(s.colour) &&
                           norm(form.size) === norm(s.size));
                       const outOfStock = s.sih <= 0;
                       return (
@@ -940,8 +1103,11 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-slate-900 uppercase">
-                              {s.modelNumber} · Size {s.size || 'Free'}
+                            <span className="font-extrabold text-slate-900">
+                              {s.modelNumber}
+                              {s.colour ? ` · ${s.colour}` : ''}
+                              {' · '}
+                              <span className="uppercase">Size {s.size || 'Free'}</span>
                             </span>
                             <span
                               className={`font-extrabold tabular-nums ${
@@ -964,7 +1130,20 @@ export const TransferPage: React.FC<TransferPageProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Colour
+                </label>
+                <input
+                  type="text"
+                  value={form.colour}
+                  onChange={(e) => handleColourChange(e.target.value)}
+                  placeholder="Auto / Black / Maroon"
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                />
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Size
@@ -973,7 +1152,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   type="text"
                   value={form.size}
                   onChange={(e) => handleSizeChange(e.target.value)}
-                  placeholder="Auto / S / M / L"
+                  placeholder="Auto / XS-3XL / 52-60"
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 uppercase"
                 />
               </div>
@@ -1088,7 +1267,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                 </div>
               ) : (
                 <span className="text-xs text-slate-500">
-                  Type a Model Number or Barcode to auto-fetch available sizes &amp; stock SIH.
+                  Type a Model Number or Barcode to auto-fetch available colours, sizes &amp; stock SIH.
                 </span>
               )}
 
@@ -1126,6 +1305,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
               <th className="px-3 py-2.5">Barcode</th>
               <th className="px-3 py-2.5">Item Name</th>
               <th className="px-3 py-2.5">Model Number</th>
+              <th className="px-3 py-2.5">Colour</th>
               <th className="px-3 py-2.5 text-center">Size</th>
               <th className="px-3 py-2.5 text-center">Qty</th>
               <th className="px-3 py-2.5 text-center">Status</th>
@@ -1136,13 +1316,13 @@ export const TransferPage: React.FC<TransferPageProps> = ({
           <tbody className="divide-y divide-slate-200">
             {loading && transfers.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={13} className="px-4 py-10 text-center text-slate-500">
                   Loading UAE Transfers...
                 </td>
               </tr>
             ) : filteredTransfers.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={13} className="px-4 py-10 text-center text-slate-500">
                   No stock transfers recorded yet. Fill the form above to transfer stock to another shop.
                 </td>
               </tr>
@@ -1169,6 +1349,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   </td>
                   <td className="px-3 py-2 font-bold text-slate-900">
                     {tr.modelNumber || '—'}
+                  </td>
+                  <td className="px-3 py-2 font-semibold text-slate-700">
+                    {tr.colour || '—'}
                   </td>
                   <td className="px-3 py-2 text-center font-bold text-slate-800 uppercase">
                     {tr.size || '—'}
@@ -1244,6 +1427,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   Entered Transfer Qty (<strong>{qtyLimitPopup.enteredQty}</strong>) is more than Available Stock Qty (<strong>{qtyLimitPopup.availableQty}</strong>) for{' '}
                   <strong>
                     {qtyLimitPopup.modelNumber}
+                    {qtyLimitPopup.colour ? ` · ${qtyLimitPopup.colour}` : ''}
                     {qtyLimitPopup.size ? ` · Size ${qtyLimitPopup.size}` : ''}
                   </strong>
                   .

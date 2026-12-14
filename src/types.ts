@@ -136,6 +136,7 @@ export interface StockItem {
   barcode: string;
   itemName: string;
   modelNumber: string;
+  colour: string;
   size: string;
   rack: string;
   shopQty: number;
@@ -151,6 +152,7 @@ export interface TransferRecord {
   category: string;
   itemName: string;
   modelNumber: string;
+  colour: string;
   size: string;
   qty: number;
   note: string;

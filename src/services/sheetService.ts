@@ -789,14 +789,21 @@ export async function fetchStock(): Promise<StockItem[]> {
     try {
       const res = await callGas<{ ok: boolean; data: StockItem[] }>('getStock');
       if (Array.isArray(res.data)) {
-        writeStorage(STORAGE_KEYS.STOCK, res.data);
-        return res.data;
+        const normalized = res.data.map((item) => ({
+          ...item,
+          colour: String(item.colour || ''),
+        }));
+        writeStorage(STORAGE_KEYS.STOCK, normalized);
+        return normalized;
       }
     } catch {
       // Fallback to local storage if Code.gs hasn't been redeployed yet
     }
   }
-  return readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []);
+  return readStorage<StockItem[]>(STORAGE_KEYS.STOCK, []).map((item) => ({
+    ...item,
+    colour: String(item.colour || ''),
+  }));
 }
 
 function cleanBarcodeToken(val: string | undefined | null): string {
@@ -811,7 +818,10 @@ function mergeStockItemsLocal(
   existing: StockItem[],
   items: Array<StockItem & { saleQty?: number; transferQty?: number }>
 ): { updated: StockItem[]; addedCount: number; updatedCount: number } {
-  const updated = [...existing];
+  const updated = existing.map((item) => ({
+    ...item,
+    colour: String(item.colour || ''),
+  }));
   const idxById = new Map<string, number>();
   const idxByBarSize = new Map<string, number>();
   const idxByModelSizeRack = new Map<string, number>();
@@ -820,11 +830,15 @@ function mergeStockItemsLocal(
     const rId = (row.id || '').trim();
     const rBar = cleanBarcodeToken(row.barcode);
     const rMod = (row.modelNumber || '').trim().toLowerCase();
+    const rCol = (row.colour || '').trim().toLowerCase();
     const rSize = (row.size || '').trim().toLowerCase();
     const rRack = (row.rack || '').trim().toLowerCase();
+    const rName = (row.itemName || '').trim().toLowerCase();
+    const variant = rCol ? `c:${rCol}` : `n:${rName}`;
+
     if (rId) idxById.set(rId, idx);
-    if (rBar) idxByBarSize.set(`${rBar}||${rSize}`, idx);
-    if (rMod) idxByModelSizeRack.set(`${rMod}||${rSize}||${rRack}`, idx);
+    if (rBar) idxByBarSize.set(`${rBar}||${variant}||${rSize}`, idx);
+    if (rMod) idxByModelSizeRack.set(`${rMod}||${variant}||${rSize}||${rRack}`, idx);
   };
 
   for (let i = 0; i < updated.length; i++) {
@@ -839,22 +853,25 @@ function mergeStockItemsLocal(
     const inId = (incoming.id || '').trim();
     const inBar = cleanBarcodeToken(incoming.barcode);
     const inMod = (incoming.modelNumber || '').trim().toLowerCase();
+    const inCol = (incoming.colour || '').trim().toLowerCase();
     const inSize = (incoming.size || '').trim().toLowerCase();
     const inRack = (incoming.rack || '').trim().toLowerCase();
+    const inName = (incoming.itemName || '').trim().toLowerCase();
+    const inVariant = inCol ? `c:${inCol}` : `n:${inName}`;
 
     let foundIdx = -1;
     if (inId && idxById.has(inId)) {
       foundIdx = idxById.get(inId)!;
-    } else if (inBar && idxByBarSize.has(`${inBar}||${inSize}`)) {
-      const candidateIdx = idxByBarSize.get(`${inBar}||${inSize}`)!;
+    } else if (inBar && idxByBarSize.has(`${inBar}||${inVariant}||${inSize}`)) {
+      const candidateIdx = idxByBarSize.get(`${inBar}||${inVariant}||${inSize}`)!;
       const exMod = (updated[candidateIdx].modelNumber || '').trim().toLowerCase();
       if (!inMod || !exMod || exMod === inMod) {
         foundIdx = candidateIdx;
       }
     }
 
-    if (foundIdx < 0 && inMod && idxByModelSizeRack.has(`${inMod}||${inSize}||${inRack}`)) {
-      const candidateIdx2 = idxByModelSizeRack.get(`${inMod}||${inSize}||${inRack}`)!;
+    if (foundIdx < 0 && inMod && idxByModelSizeRack.has(`${inMod}||${inVariant}||${inSize}||${inRack}`)) {
+      const candidateIdx2 = idxByModelSizeRack.get(`${inMod}||${inVariant}||${inSize}||${inRack}`)!;
       const exBar2 = cleanBarcodeToken(updated[candidateIdx2].barcode);
       if (!inBar || !exBar2 || inBar === exBar2) {
         foundIdx = candidateIdx2;
@@ -870,6 +887,7 @@ function mergeStockItemsLocal(
       barcode: (incoming.barcode || '').trim(),
       itemName: (incoming.itemName || '').trim(),
       modelNumber: (incoming.modelNumber || '').trim(),
+      colour: (incoming.colour || '').trim(),
       size: (incoming.size || '').trim(),
       rack: (incoming.rack || '').trim(),
       shopQty: Number(incoming.shopQty) || 0,
@@ -904,7 +922,10 @@ async function syncStockChunksToGas(
       options: isLast ? undefined : { skipReadBack: true },
     });
     if (isLast && Array.isArray(res.data)) {
-      finalData = res.data;
+      finalData = res.data.map((item) => ({
+        ...item,
+        colour: String(item.colour || ''),
+      }));
     }
   }
   return finalData;
@@ -1024,19 +1045,42 @@ export function deleteStockItem(id: string): StockItem[] {
   return updated;
 }
 
+export async function clearAllStock(): Promise<{ syncedToSheet: boolean; message?: string }> {
+  writeStorage(STORAGE_KEYS.STOCK, []);
+
+  if (!getSavedScriptUrl()) {
+    return { syncedToSheet: false, message: 'Cleared local stock.' };
+  }
+
+  try {
+    await callGas<{ ok: boolean; data: StockItem[] }>('clearStock');
+    return { syncedToSheet: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to clear Google Sheet stock.';
+    return { syncedToSheet: false, message: msg };
+  }
+}
+
 export async function fetchTransfers(): Promise<TransferRecord[]> {
   if (getSavedScriptUrl()) {
     try {
       const res = await callGas<{ ok: boolean; data: TransferRecord[] }>('getTransfers');
       if (Array.isArray(res.data)) {
-        writeStorage(STORAGE_KEYS.TRANSFERS, res.data);
-        return res.data;
+        const normalized = res.data.map((tr) => ({
+          ...tr,
+          colour: String(tr.colour || ''),
+        }));
+        writeStorage(STORAGE_KEYS.TRANSFERS, normalized);
+        return normalized;
       }
     } catch {
       // Fallback to local storage if Code.gs hasn't been redeployed yet
     }
   }
-  return readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+  return readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []).map((tr) => ({
+    ...tr,
+    colour: String(tr.colour || ''),
+  }));
 }
 
 export function saveTransfer(record: TransferRecord): TransferRecord[] {
@@ -1051,6 +1095,7 @@ export function saveTransfer(record: TransferRecord): TransferRecord[] {
     category: (record.category || '').trim(),
     itemName: (record.itemName || '').trim(),
     modelNumber: (record.modelNumber || '').trim(),
+    colour: (record.colour || '').trim(),
     size: (record.size || '').trim(),
     qty: Number(record.qty) || 0,
     note: (record.note || '').trim(),
