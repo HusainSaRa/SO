@@ -154,6 +154,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
   const popupOkBtnRef = useRef<HTMLButtonElement | null>(null);
   const isTransferNoManualRef = useRef(false);
+  const addToListRef = useRef<() => void>(() => {});
 
   const [form, setForm] = useState<TransferFormState>(() => ({
     id: '',
@@ -189,6 +190,18 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       }, 20);
     }
   }, [qtyLimitPopup]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2' || e.code === 'F2') {
+        if (!formOpen || form.id || qtyLimitPopup) return;
+        e.preventDefault();
+        addToListRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [formOpen, form.id, qtyLimitPopup]);
 
   const focusTransferQty = () => {
     window.setTimeout(() => {
@@ -830,6 +843,8 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       text: `Added ${newItem.modelNumber}${newItem.colour ? ` · ${newItem.colour}` : ''}${newItem.size ? ` (${newItem.size})` : ''} x${newItem.qty} to ${form.transferNo || 'Transfer List'}. Add another model or click "Transfer & Deduct Stock".`,
     });
   };
+
+  addToListRef.current = handleAddToTransferList;
 
   const handleUpdateStagedItemQty = (tempId: string, nextQtyRaw: number) => {
     const nextQty = Math.max(1, Math.floor(Number(nextQtyRaw) || 1));
@@ -1640,7 +1655,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                 </div>
               ) : (
                 <span className="text-xs text-slate-500">
-                  Type a Model Number or Barcode, set Qty, and click <strong>+ Add Model to List</strong> to add multiple models under {form.transferNo || 'one Transfer No'}.
+                  Type a Model Number or Barcode, set Qty, and click <strong>+ Add Model to List</strong> (or press <strong>F2</strong>) to add multiple models under {form.transferNo || 'one Transfer No'}.
                 </span>
               )}
 
@@ -1648,10 +1663,11 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                 <button
                   type="button"
                   onClick={handleAddToTransferList}
+                  title="Shortcut: F2"
                   className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap ml-auto"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Add Model to List ({form.transferNo || 'SO'})</span>
+                  <span>Add Model to List ({form.transferNo || 'SO'}) · F2</span>
                 </button>
               )}
             </div>
