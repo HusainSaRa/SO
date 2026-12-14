@@ -97,6 +97,7 @@ export const StockPage: React.FC<StockPageProps> = ({
   onStockUpdated,
 }) => {
   const [search, setSearch] = useState('');
+  const [modelFilter, setModelFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [colourFilter, setColourFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OK' | 'WRONG'>('ALL');
@@ -289,6 +290,17 @@ export const StockPage: React.FC<StockPageProps> = ({
     });
   }, [stockItems, soldCombos]);
 
+  const modelOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of stockItems) {
+      const mod = String(item.modelNumber || '').trim();
+      if (mod) set.add(mod);
+    }
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [stockItems]);
+
   const categoryOptions = useMemo(() => {
     const set = new Set<string>();
     for (const item of stockItems) {
@@ -311,6 +323,9 @@ export const StockPage: React.FC<StockPageProps> = ({
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return computedRows.filter((row) => {
+      if (modelFilter !== 'ALL' && row.modelNumber.trim().toLowerCase() !== modelFilter.toLowerCase()) {
+        return false;
+      }
       if (categoryFilter !== 'ALL' && row.category.trim() !== categoryFilter) {
         return false;
       }
@@ -330,7 +345,7 @@ export const StockPage: React.FC<StockPageProps> = ({
         row.rack.toLowerCase().includes(q)
       );
     });
-  }, [computedRows, search, categoryFilter, colourFilter, statusFilter]);
+  }, [computedRows, search, modelFilter, categoryFilter, colourFilter, statusFilter]);
 
   const summary = useMemo(() => {
     let totalShop = 0;
@@ -863,6 +878,21 @@ export const StockPage: React.FC<StockPageProps> = ({
               />
             </div>
 
+            {modelOptions.length > 0 && (
+              <select
+                value={modelFilter}
+                onChange={(e) => setModelFilter(e.target.value)}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none max-w-[160px]"
+              >
+                <option value="ALL">All Models</option>
+                {modelOptions.map((mod) => (
+                  <option key={mod} value={mod}>
+                    {mod}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
@@ -1201,6 +1231,44 @@ export const StockPage: React.FC<StockPageProps> = ({
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <table className="w-full border-collapse text-xs">
           <thead>
+            <tr className="border-b border-slate-300 bg-blue-50 text-xs font-extrabold text-slate-900">
+              <th colSpan={7} className="px-3 py-2 text-right uppercase tracking-wider text-blue-900">
+                <span>Subtotal</span>
+                <span className="ml-2 text-[11px] font-semibold normal-case text-slate-600">
+                  ({summary.totalSkus} SKU{summary.totalSkus === 1 ? '' : 's'})
+                </span>
+              </th>
+              <th className="px-3 py-2 text-center tabular-nums text-slate-900 bg-slate-100/80">
+                {summary.totalShop}
+              </th>
+              <th className="px-3 py-2 text-center tabular-nums text-blue-700 bg-blue-100/60">
+                {summary.totalSale}
+              </th>
+              <th className="px-3 py-2 text-center tabular-nums text-amber-800 bg-amber-100/60">
+                {summary.totalTransfer}
+              </th>
+              <th
+                className={`px-3 py-2 text-center tabular-nums ${
+                  summary.totalSih < 0
+                    ? 'bg-red-100/80 text-red-700'
+                    : 'bg-emerald-100/80 text-emerald-700'
+                }`}
+              >
+                {summary.totalSih}
+              </th>
+              <th className="px-3 py-2 text-center">
+                <span
+                  className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                    summary.wrongCount > 0
+                      ? 'border-red-300 bg-red-100 text-red-800'
+                      : 'border-emerald-300 bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {summary.wrongCount > 0 ? `${summary.wrongCount} Wrong` : 'All OK'}
+                </span>
+              </th>
+              <th className="px-3 py-2 text-center text-slate-400">—</th>
+            </tr>
             <tr className="bg-slate-900 text-white text-left font-bold uppercase tracking-wider">
               <th className="px-3 py-2.5">Category</th>
               <th className="px-3 py-2.5">Barcode</th>
