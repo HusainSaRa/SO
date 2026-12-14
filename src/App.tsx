@@ -106,6 +106,21 @@ export default function App() {
     });
   }, []);
 
+  useEffect(() => {
+    const handleSidebarShortcut = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        if (window.innerWidth >= 1024) {
+          setSidebarOpen((v) => !v);
+        } else {
+          setMobileMenuOpen((v) => !v);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleSidebarShortcut);
+    return () => window.removeEventListener('keydown', handleSidebarShortcut);
+  }, []);
+
   const loadCredentials = useCallback(async () => {
     setLoadingCreds(true);
     try {
@@ -405,25 +420,26 @@ export default function App() {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={() => setMobileMenuOpen((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 lg:hidden"
-              aria-label="Open sidebar"
+              aria-label="Toggle sidebar"
+              title="Show / Hide Sidebar (F1)"
             >
               <Menu className="h-4 w-4" />
-              <span>Sidebar</span>
+              <span>Sidebar (F1)</span>
             </button>
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
               className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 shrink-0"
-              title={sidebarOpen ? 'Hide Sidebar (Full View)' : 'Show Sidebar'}
+              title={sidebarOpen ? 'Hide Sidebar (F1)' : 'Show Sidebar (F1)'}
             >
               {sidebarOpen ? (
                 <PanelLeftClose className="h-4 w-4" />
               ) : (
                 <PanelLeftOpen className="h-4 w-4" />
               )}
-              <span>Sidebar</span>
+              <span>Sidebar (F1)</span>
             </button>
             <h1 className="text-lg font-bold tracking-tight text-white truncate whitespace-nowrap">
               {pageLabel}

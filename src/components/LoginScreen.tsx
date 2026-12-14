@@ -99,9 +99,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <main className="mx-auto w-full max-w-md my-auto px-4 py-8">
         <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
           <div className="space-y-1.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {setupMode ? 'Create First Account' : 'Sara Online Store'}
-            </h1>
+            {setupMode ? (
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                Create First Account
+              </h1>
+            ) : (
+              <div className="flex items-center gap-3">
+                <img
+                  src="/assets/aistudio/download_516f363a.png"
+                  alt="Sara Online Store Logo"
+                  className="h-16 sm:h-20 w-auto shrink-0 object-contain"
+                />
+                <h1 className="font-brand text-2xl sm:text-3xl font-extrabold tracking-tight text-blue-700 leading-tight">
+                  Sara Online Store
+                </h1>
+              </div>
+            )}
             <p className="text-sm text-slate-500">
               {setupMode
                 ? 'Create your initial UAE or OMAN login credential in the Credentials sheet.'
