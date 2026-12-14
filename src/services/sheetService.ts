@@ -1132,6 +1132,74 @@ export function saveTransfer(record: TransferRecord): TransferRecord[] {
   return updated;
 }
 
+export function saveTransfersBatch(records: TransferRecord[]): TransferRecord[] {
+  if (records.length === 0) {
+    return readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+  }
+  if (records.length === 1) {
+    return saveTransfer(records[0]);
+  }
+
+  const existing = readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
+  const nowIso = new Date().toISOString();
+  const normalizedList: TransferRecord[] = records.map((record, i) => ({
+    ...record,
+    id: record.id || `tr_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+    transferNo: (record.transferNo || '').trim(),
+    transferDate: (record.transferDate || '').trim(),
+    toShop: (record.toShop || '').trim(),
+    barcode: (record.barcode || '').trim(),
+    category: (record.category || '').trim(),
+    itemName: (record.itemName || '').trim(),
+    modelNumber: (record.modelNumber || '').trim(),
+    colour: (record.colour || '').trim(),
+    size: (record.size || '').trim(),
+    qty: Number(record.qty) || 0,
+    note: (record.note || '').trim(),
+    status: record.status || 'Transferred',
+    createdAt: record.createdAt || nowIso,
+  }));
+
+  let updated = [...existing];
+  const toPrepend: TransferRecord[] = [];
+  for (const item of normalizedList) {
+    const idx = updated.findIndex((t) => t.id === item.id);
+    if (idx >= 0) {
+      updated = updated.map((t, i) => (i === idx ? item : t));
+    } else {
+      toPrepend.push(item);
+    }
+  }
+  updated = [...toPrepend, ...updated];
+  writeStorage(STORAGE_KEYS.TRANSFERS, updated);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: TransferRecord[] }>('saveTransfersBatch', {
+          payload: normalizedList,
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          writeStorage(STORAGE_KEYS.TRANSFERS, res.data);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          for (const item of normalizedList) {
+            await callGas<{ ok: boolean; data: TransferRecord[] }>('saveTransfer', {
+              payload: item,
+            });
+          }
+          return;
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updated;
+}
+
 export function deleteTransfer(id: string): TransferRecord[] {
   const existing = readStorage<TransferRecord[]>(STORAGE_KEYS.TRANSFERS, []);
   const updated = existing.filter((t) => t.id !== id);

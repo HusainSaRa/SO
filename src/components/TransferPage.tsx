@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Download,
+  Layers,
   PackageCheck,
   Pencil,
   Plus,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { OrderRow, StockItem, TransferRecord } from '../types';
-import { deleteTransfer, saveTransfer } from '../services/sheetService';
+import { deleteTransfer, saveTransfer, saveTransfersBatch } from '../services/sheetService';
 import { compareStockItems } from '../utils/stockSort';
 
 interface TransferPageProps {
@@ -41,6 +42,19 @@ interface TransferFormState {
   note: string;
   status: TransferStatus;
   createdAt: string;
+}
+
+interface StagedTransferItem {
+  tempId: string;
+  stockId: string;
+  barcode: string;
+  category: string;
+  itemName: string;
+  modelNumber: string;
+  colour: string;
+  size: string;
+  qty: number;
+  note: string;
 }
 
 interface StockLiveItem extends StockItem {
@@ -132,9 +146,11 @@ export const TransferPage: React.FC<TransferPageProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | TransferStatus>('ALL');
   const [formOpen, setFormOpen] = useState(true);
   const [selectedStockId, setSelectedStockId] = useState('');
+  const [stagedItems, setStagedItems] = useState<StagedTransferItem[]>([]);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [qtyLimitPopup, setQtyLimitPopup] = useState<QtyLimitPopupState | null>(null);
 
+  const modelInputRef = useRef<HTMLInputElement | null>(null);
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
   const popupOkBtnRef = useRef<HTMLButtonElement | null>(null);
   const isTransferNoManualRef = useRef(false);
@@ -178,6 +194,12 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     window.setTimeout(() => {
       qtyInputRef.current?.focus();
       qtyInputRef.current?.select();
+    }, 20);
+  };
+
+  const focusModelSearch = () => {
+    window.setTimeout(() => {
+      modelInputRef.current?.focus();
     }, 20);
   };
 
@@ -255,6 +277,38 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     return map;
   }, [transfers, form.id]);
 
+  // Aggregate quantities already staged in the current transfer list (so picking next items shows live remaining SIH)
+  const stagedQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (form.id) return map;
+    for (const item of stagedItems) {
+      const model = norm(item.modelNumber);
+      if (!model) continue;
+      const qty = Number(item.qty) || 0;
+      if (!qty) continue;
+      const colour = norm(item.colour);
+      const sizeKey = norm(item.size);
+
+      map.set(`${model}||*ALL*||*ANY*`, (map.get(`${model}||*ALL*||*ANY*`) || 0) + qty);
+      if (colour) {
+        map.set(`${model}||${colour}||*ANY*`, (map.get(`${model}||${colour}||*ANY*`) || 0) + qty);
+      }
+
+      if (sizeKey) {
+        map.set(`${model}||*ALL*||${sizeKey}`, (map.get(`${model}||*ALL*||${sizeKey}`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||${sizeKey}`, (map.get(`${model}||${colour}||${sizeKey}`) || 0) + qty);
+        }
+      } else {
+        map.set(`${model}||*ALL*||`, (map.get(`${model}||*ALL*||`) || 0) + qty);
+        if (colour) {
+          map.set(`${model}||${colour}||`, (map.get(`${model}||${colour}||`) || 0) + qty);
+        }
+      }
+    }
+    return map;
+  }, [stagedItems, form.id]);
+
   const stockWithLiveSih = useMemo<StockLiveItem[]>(() => {
     const list = stockItems.map((item) => {
       const m = norm(item.modelNumber);
@@ -276,26 +330,21 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     return list.sort(compareStockItems);
   }, [stockItems, saleMap, transferMap]);
 
-  // Stock matches for the currently typed Model Number (exact first, then partial) — all colours & sizes sorted
-  const modelStockSizes = useMemo<StockLiveItem[]>(() => {
-    const mKey = norm(form.modelNumber);
-    if (!mKey) return [];
-    const exact = stockWithLiveSih.filter((s) => norm(s.modelNumber) === mKey);
-    if (exact.length > 0) return exact;
-    return stockWithLiveSih
-      .filter((s) => norm(s.modelNumber).includes(mKey))
-      .slice(0, 36);
-  }, [stockWithLiveSih, form.modelNumber]);
+  const findMatchingStockItem = (item: {
+    stockId?: string;
+    barcode?: string;
+    modelNumber?: string;
+    colour?: string;
+    size?: string;
+  }): StockLiveItem | null => {
+    const barcodeKey = norm(item.barcode);
+    const modelKey = norm(item.modelNumber);
+    const colourKey = norm(item.colour);
+    const sizeKey = norm(item.size);
+    if (!item.stockId && !barcodeKey && !modelKey) return null;
 
-  const matchedStockPreview = useMemo<StockLiveItem | null>(() => {
-    const barcodeKey = norm(form.barcode);
-    const modelKey = norm(form.modelNumber);
-    const colourKey = norm(form.colour);
-    const sizeKey = norm(form.size);
-    if (!barcodeKey && !modelKey) return null;
-
-    if (selectedStockId) {
-      const byId = stockWithLiveSih.find((s) => s.id === selectedStockId);
+    if (item.stockId) {
+      const byId = stockWithLiveSih.find((s) => s.id === item.stockId);
       if (
         byId &&
         (!modelKey || norm(byId.modelNumber) === modelKey) &&
@@ -339,7 +388,44 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     }
 
     return null;
+  };
+
+  // Stock matches for the currently typed Model Number (exact first, then partial) — all colours & sizes sorted
+  const modelStockSizes = useMemo<StockLiveItem[]>(() => {
+    const mKey = norm(form.modelNumber);
+    if (!mKey) return [];
+    const exact = stockWithLiveSih.filter((s) => norm(s.modelNumber) === mKey);
+    if (exact.length > 0) return exact;
+    return stockWithLiveSih
+      .filter((s) => norm(s.modelNumber).includes(mKey))
+      .slice(0, 36);
+  }, [stockWithLiveSih, form.modelNumber]);
+
+  const matchedStockPreview = useMemo<StockLiveItem | null>(() => {
+    return findMatchingStockItem({
+      stockId: selectedStockId,
+      barcode: form.barcode,
+      modelNumber: form.modelNumber,
+      colour: form.colour,
+      size: form.size,
+    });
   }, [stockWithLiveSih, selectedStockId, form.barcode, form.modelNumber, form.colour, form.size]);
+
+  const stagedForMatchedPreview = useMemo(() => {
+    if (!matchedStockPreview || form.id) return 0;
+    return lookupStockQty(
+      stagedQtyMap,
+      norm(matchedStockPreview.modelNumber),
+      norm(matchedStockPreview.colour),
+      norm(matchedStockPreview.size)
+    );
+  }, [matchedStockPreview, stagedQtyMap, form.id]);
+
+  const remainingAvailableForPreview = matchedStockPreview
+    ? form.status === 'Transferred'
+      ? matchedStockPreview.sih - stagedForMatchedPreview
+      : matchedStockPreview.sih
+    : null;
 
   const shopSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -402,9 +488,25 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     };
   }, [filteredTransfers]);
 
+  const clearItemInputs = () => {
+    setSelectedStockId('');
+    setForm((prev) => ({
+      ...prev,
+      barcode: '',
+      category: '',
+      itemName: '',
+      modelNumber: '',
+      colour: '',
+      size: '',
+      qty: '1',
+      note: '',
+    }));
+  };
+
   const resetForm = (nextTransfers: TransferRecord[] = transfers, nextStatus: TransferStatus = 'Transferred') => {
     isTransferNoManualRef.current = false;
     setSelectedStockId('');
+    setStagedItems([]);
     setForm({
       id: '',
       transferNo: suggestNextTransferNo(nextTransfers, nextStatus),
@@ -641,27 +743,64 @@ export const TransferPage: React.FC<TransferPageProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const qtyNum = Number(form.qty) || 0;
-    if (!form.toShop.trim()) {
-      setNotice({ ok: false, text: 'Enter the destination Shop Name (To Shop).' });
-      return;
+  const mergeOrAppendStagedItem = (
+    list: StagedTransferItem[],
+    incoming: StagedTransferItem
+  ): StagedTransferItem[] => {
+    const idx = list.findIndex((item) => {
+      if (incoming.stockId && item.stockId && item.stockId === incoming.stockId) {
+        return true;
+      }
+      return (
+        norm(item.modelNumber) === norm(incoming.modelNumber) &&
+        norm(item.colour) === norm(incoming.colour) &&
+        norm(item.size) === norm(incoming.size) &&
+        norm(item.barcode) === norm(incoming.barcode)
+      );
+    });
+
+    if (idx >= 0) {
+      return list.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              qty: item.qty + incoming.qty,
+              note: incoming.note || item.note,
+            }
+          : item
+      );
     }
+
+    return [...list, incoming];
+  };
+
+  const handleAddToTransferList = () => {
+    setNotice(null);
     if (!form.modelNumber.trim() && !form.barcode.trim()) {
-      setNotice({ ok: false, text: 'Search/Select a Model Number or Barcode from Stock.' });
+      setNotice({
+        ok: false,
+        text: 'Select or type a Model Number or Barcode first to add it to this Transfer.',
+      });
+      focusModelSearch();
       return;
     }
+
+    const qtyNum = Number(form.qty) || 0;
     if (qtyNum <= 0) {
       setNotice({ ok: false, text: 'Transfer Qty must be greater than 0.' });
       focusTransferQty();
       return;
     }
 
-    if (form.status === 'Transferred' && matchedStockPreview && qtyNum > matchedStockPreview.sih) {
+    if (
+      form.status === 'Transferred' &&
+      matchedStockPreview &&
+      remainingAvailableForPreview !== null &&
+      qtyNum > remainingAvailableForPreview
+    ) {
       setQtyLimitPopup({
         enteredQty: qtyNum,
-        availableQty: matchedStockPreview.sih,
+        availableQty: Math.max(0, remainingAvailableForPreview),
         modelNumber: matchedStockPreview.modelNumber || form.modelNumber,
         colour: matchedStockPreview.colour || form.colour,
         size: matchedStockPreview.size || form.size,
@@ -669,11 +808,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       return;
     }
 
-    const record: TransferRecord = {
-      id: form.id || `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      transferNo: form.transferNo.trim() || suggestNextTransferNo(transfers, form.status, form.id),
-      transferDate: form.transferDate || getTodayIso(),
-      toShop: form.toShop.trim(),
+    const newItem: StagedTransferItem = {
+      tempId: `stg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      stockId: matchedStockPreview?.id || selectedStockId || '',
       barcode: form.barcode.trim(),
       category: form.category.trim(),
       itemName: form.itemName.trim(),
@@ -682,25 +819,217 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       size: form.size.trim(),
       qty: qtyNum,
       note: form.note.trim(),
-      status: form.status,
-      createdAt: form.createdAt || new Date().toISOString(),
     };
 
-    const next = saveTransfer(record);
-    onTransfersUpdated(next);
-    const isEdit = Boolean(form.id);
-    resetForm(next, 'Transferred');
+    const nextList = mergeOrAppendStagedItem(stagedItems, newItem);
+    setStagedItems(nextList);
+    clearItemInputs();
+    focusModelSearch();
     setNotice({
       ok: true,
-      text: isEdit
-        ? `Updated ${record.transferNo} (${record.modelNumber}${record.colour ? ` · ${record.colour}` : ''} ${record.size ? `Size ${record.size}` : ''} x${record.qty}) & updated Stock SIH.`
-        : `${record.transferNo}: Transferred ${record.qty} pc(s) of ${record.modelNumber}${record.colour ? ` · ${record.colour}` : ''} (${record.size || 'Free'}) to ${record.toShop}. Stock SIH updated.`,
+      text: `Added ${newItem.modelNumber}${newItem.colour ? ` · ${newItem.colour}` : ''}${newItem.size ? ` (${newItem.size})` : ''} x${newItem.qty} to ${form.transferNo || 'Transfer List'}. Add another model or click "Transfer & Deduct Stock".`,
+    });
+  };
+
+  const handleUpdateStagedItemQty = (tempId: string, nextQtyRaw: number) => {
+    const nextQty = Math.max(1, Math.floor(Number(nextQtyRaw) || 1));
+    const target = stagedItems.find((s) => s.tempId === tempId);
+    if (!target) return;
+
+    if (form.status === 'Transferred') {
+      const stockMatch = findMatchingStockItem(target);
+      if (stockMatch) {
+        const otherStagedForSameSku = stagedItems
+          .filter(
+            (s) =>
+              s.tempId !== tempId &&
+              norm(s.modelNumber) === norm(stockMatch.modelNumber) &&
+              norm(s.colour) === norm(stockMatch.colour) &&
+              norm(s.size) === norm(stockMatch.size)
+          )
+          .reduce((acc, s) => acc + s.qty, 0);
+
+        const maxAllowed = Math.max(0, stockMatch.sih - otherStagedForSameSku);
+        if (nextQty > maxAllowed) {
+          setQtyLimitPopup({
+            enteredQty: nextQty,
+            availableQty: maxAllowed,
+            modelNumber: stockMatch.modelNumber || target.modelNumber,
+            colour: stockMatch.colour || target.colour,
+            size: stockMatch.size || target.size,
+          });
+          return;
+        }
+      }
+    }
+
+    setStagedItems((prev) =>
+      prev.map((s) => (s.tempId === tempId ? { ...s, qty: nextQty } : s))
+    );
+  };
+
+  const handleRemoveStagedItem = (tempId: string) => {
+    setStagedItems((prev) => prev.filter((s) => s.tempId !== tempId));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.toShop.trim()) {
+      setNotice({ ok: false, text: 'Enter the destination Shop Name (To Shop).' });
+      return;
+    }
+
+    // Single-record Edit mode
+    if (form.id) {
+      const qtyNum = Number(form.qty) || 0;
+      if (!form.modelNumber.trim() && !form.barcode.trim()) {
+        setNotice({ ok: false, text: 'Search/Select a Model Number or Barcode from Stock.' });
+        return;
+      }
+      if (qtyNum <= 0) {
+        setNotice({ ok: false, text: 'Transfer Qty must be greater than 0.' });
+        focusTransferQty();
+        return;
+      }
+      if (form.status === 'Transferred' && matchedStockPreview && qtyNum > matchedStockPreview.sih) {
+        setQtyLimitPopup({
+          enteredQty: qtyNum,
+          availableQty: matchedStockPreview.sih,
+          modelNumber: matchedStockPreview.modelNumber || form.modelNumber,
+          colour: matchedStockPreview.colour || form.colour,
+          size: matchedStockPreview.size || form.size,
+        });
+        return;
+      }
+
+      const record: TransferRecord = {
+        id: form.id,
+        transferNo: form.transferNo.trim() || suggestNextTransferNo(transfers, form.status, form.id),
+        transferDate: form.transferDate || getTodayIso(),
+        toShop: form.toShop.trim(),
+        barcode: form.barcode.trim(),
+        category: form.category.trim(),
+        itemName: form.itemName.trim(),
+        modelNumber: form.modelNumber.trim(),
+        colour: form.colour.trim(),
+        size: form.size.trim(),
+        qty: qtyNum,
+        note: form.note.trim(),
+        status: form.status,
+        createdAt: form.createdAt || new Date().toISOString(),
+      };
+
+      const next = saveTransfer(record);
+      onTransfersUpdated(next);
+      resetForm(next, 'Transferred');
+      setNotice({
+        ok: true,
+        text: `Updated ${record.transferNo} (${record.modelNumber}${record.colour ? ` · ${record.colour}` : ''} ${record.size ? `Size ${record.size}` : ''} x${record.qty}) & updated Stock SIH.`,
+      });
+      return;
+    }
+
+    // Multi-model / New Transfer mode
+    let batchItems = [...stagedItems];
+    const hasCurrentInput = Boolean(form.modelNumber.trim() || form.barcode.trim());
+
+    if (hasCurrentInput) {
+      const qtyNum = Number(form.qty) || 0;
+      if (qtyNum <= 0) {
+        setNotice({ ok: false, text: 'Transfer Qty must be greater than 0.' });
+        focusTransferQty();
+        return;
+      }
+      const currentEntry: StagedTransferItem = {
+        tempId: `stg_${Date.now()}_cur`,
+        stockId: matchedStockPreview?.id || selectedStockId || '',
+        barcode: form.barcode.trim(),
+        category: form.category.trim(),
+        itemName: form.itemName.trim(),
+        modelNumber: form.modelNumber.trim(),
+        colour: form.colour.trim(),
+        size: form.size.trim(),
+        qty: qtyNum,
+        note: form.note.trim(),
+      };
+      batchItems = mergeOrAppendStagedItem(batchItems, currentEntry);
+    }
+
+    if (batchItems.length === 0) {
+      setNotice({
+        ok: false,
+        text: 'Select a Model Number / Barcode (or add items to the Transfer List) before submitting.',
+      });
+      focusModelSearch();
+      return;
+    }
+
+    // Validate combined batch quantities against available Stock SIH
+    if (form.status === 'Transferred') {
+      const skuTotals = new Map<string, { stock: StockLiveItem; qty: number }>();
+      for (const item of batchItems) {
+        const stockMatch = findMatchingStockItem(item);
+        if (!stockMatch) continue;
+        const prev = skuTotals.get(stockMatch.id);
+        const totalQty = (prev?.qty || 0) + item.qty;
+        skuTotals.set(stockMatch.id, { stock: stockMatch, qty: totalQty });
+      }
+
+      for (const { stock, qty } of skuTotals.values()) {
+        if (qty > stock.sih) {
+          setQtyLimitPopup({
+            enteredQty: qty,
+            availableQty: Math.max(0, stock.sih),
+            modelNumber: stock.modelNumber,
+            colour: stock.colour,
+            size: stock.size,
+          });
+          return;
+        }
+      }
+    }
+
+    const sharedTransferNo =
+      form.transferNo.trim() || suggestNextTransferNo(transfers, form.status);
+    const sharedDate = form.transferDate || getTodayIso();
+    const sharedToShop = form.toShop.trim();
+    const nowIso = new Date().toISOString();
+
+    const records: TransferRecord[] = batchItems.map((item, idx) => ({
+      id: `tr_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      transferNo: sharedTransferNo,
+      transferDate: sharedDate,
+      toShop: sharedToShop,
+      barcode: item.barcode,
+      category: item.category,
+      itemName: item.itemName,
+      modelNumber: item.modelNumber,
+      colour: item.colour,
+      size: item.size,
+      qty: item.qty,
+      note: item.note,
+      status: form.status,
+      createdAt: nowIso,
+    }));
+
+    const totalBatchQty = records.reduce((acc, r) => acc + r.qty, 0);
+    const next = saveTransfersBatch(records);
+    onTransfersUpdated(next);
+    resetForm(next, 'Transferred');
+
+    setNotice({
+      ok: true,
+      text:
+        records.length === 1
+          ? `${sharedTransferNo}: Transferred ${totalBatchQty} pc(s) of ${records[0].modelNumber}${records[0].colour ? ` · ${records[0].colour}` : ''} (${records[0].size || 'Free'}) to ${sharedToShop}. Stock SIH updated.`
+          : `${sharedTransferNo}: Transferred ${records.length} item(s) (${totalBatchQty} pcs total) to ${sharedToShop}. All quantities deducted from Stock SIH.`,
     });
   };
 
   const handleEdit = (tr: TransferRecord) => {
     isTransferNoManualRef.current = true;
     setSelectedStockId('');
+    setStagedItems([]);
     setForm({
       id: tr.id,
       transferNo: tr.transferNo,
@@ -787,15 +1116,22 @@ export const TransferPage: React.FC<TransferPageProps> = ({
   };
 
   const qtyNum = Number(form.qty) || 0;
-  const previewAfterTransferSih = matchedStockPreview
-    ? form.status === 'Transferred'
-      ? matchedStockPreview.sih - qtyNum
-      : matchedStockPreview.sih
-    : null;
+  const previewAfterTransferSih =
+    remainingAvailableForPreview !== null
+      ? form.status === 'Transferred'
+        ? remainingAvailableForPreview - qtyNum
+        : remainingAvailableForPreview
+      : null;
   const isQtyOverAvailable =
     form.status === 'Transferred' &&
-    Boolean(matchedStockPreview) &&
-    qtyNum > (matchedStockPreview?.sih ?? 0);
+    remainingAvailableForPreview !== null &&
+    qtyNum > remainingAvailableForPreview;
+
+  const stagedTotalQty = stagedItems.reduce((acc, s) => acc + s.qty, 0);
+  const hasCurrentItemTyped = Boolean(form.modelNumber.trim() || form.barcode.trim());
+  const pendingTotalCount = stagedItems.length + (!form.id && hasCurrentItemTyped ? 1 : 0);
+  const pendingTotalQty =
+    stagedTotalQty + (!form.id && hasCurrentItemTyped ? Math.max(0, qtyNum) : 0);
 
   return (
     <div className="space-y-4">
@@ -803,7 +1139,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Total Transfers
+            Total Transfer Lines
           </div>
           <div className="mt-1 text-xl font-extrabold text-slate-900 tabular-nums">
             {summary.totalRecords}
@@ -940,7 +1276,9 @@ export const TransferPage: React.FC<TransferPageProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                {form.id ? `Edit Transfer (${form.transferNo})` : 'Transfer Stock to Another Shop'}
+                {form.id
+                  ? `Edit Transfer (${form.transferNo})`
+                  : `Transfer Stock to Another Shop — Multiple Models Allowed Under ${form.transferNo || 'SO'}`}
               </h3>
 
               <div className="flex items-center gap-2">
@@ -957,12 +1295,23 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   className="rounded border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 max-w-sm"
                 >
                   <option value="">Quick Pick from UAE Stock...</option>
-                  {stockWithLiveSih.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.modelNumber || s.barcode}
-                      {s.colour ? ` · ${s.colour}` : ''} ({s.size || 'Free'}) — {s.itemName || s.category || 'Item'} [Avail: {s.sih}]
-                    </option>
-                  ))}
+                  {stockWithLiveSih.map((s) => {
+                    const stagedForItem = !form.id
+                      ? lookupStockQty(
+                          stagedQtyMap,
+                          norm(s.modelNumber),
+                          norm(s.colour),
+                          norm(s.size)
+                        )
+                      : 0;
+                    const rem = form.status === 'Transferred' ? s.sih - stagedForItem : s.sih;
+                    return (
+                      <option key={s.id} value={s.id}>
+                        {s.modelNumber || s.barcode}
+                        {s.colour ? ` · ${s.colour}` : ''} ({s.size || 'Free'}) — {s.itemName || s.category || 'Item'} [Avail: {rem}]
+                      </option>
+                    );
+                  })}
                 </select>
 
                 <button
@@ -1031,6 +1380,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   Model Search (Auto-Fetch Stock) *
                 </label>
                 <input
+                  ref={modelInputRef}
                   type="text"
                   list="transfer-model-options"
                   value={form.modelNumber}
@@ -1088,7 +1438,17 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                         (norm(form.modelNumber) === norm(s.modelNumber) &&
                           norm(form.colour) === norm(s.colour) &&
                           norm(form.size) === norm(s.size));
-                      const outOfStock = s.sih <= 0;
+                      const stagedForCard = !form.id
+                        ? lookupStockQty(
+                            stagedQtyMap,
+                            norm(s.modelNumber),
+                            norm(s.colour),
+                            norm(s.size)
+                          )
+                        : 0;
+                      const cardAvail =
+                        form.status === 'Transferred' ? s.sih - stagedForCard : s.sih;
+                      const outOfStock = cardAvail <= 0;
                       return (
                         <button
                           key={s.id}
@@ -1114,8 +1474,13 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                                 outOfStock ? 'text-red-700' : 'text-emerald-700'
                               }`}
                             >
-                              Avail: {s.sih}
+                              Avail: {cardAvail}
                             </span>
+                            {stagedForCard > 0 && (
+                              <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                +{stagedForCard} added
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-600">
                             {s.itemName || s.category || 'Item'}
@@ -1229,7 +1594,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
               </div>
             </div>
 
-            {/* Live Stock Impact Preview */}
+            {/* Live Stock Impact Preview + Add to Transfer List Button */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               {matchedStockPreview ? (
                 <div
@@ -1250,10 +1615,18 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                   <span className="font-semibold text-slate-600">
                     Other Transfers: <strong className="text-amber-700 tabular-nums">{matchedStockPreview.transferQty}</strong>
                   </span>
+                  {stagedForMatchedPreview > 0 && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="font-semibold text-blue-700">
+                        In This List: <strong className="tabular-nums">{stagedForMatchedPreview}</strong>
+                      </span>
+                    </>
+                  )}
                   <span className="text-slate-300">|</span>
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <span className="text-slate-800">
-                      Available SIH: <span className="tabular-nums">{matchedStockPreview.sih}</span>
+                      Available SIH: <span className="tabular-nums">{remainingAvailableForPreview}</span>
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                     <span
@@ -1267,27 +1640,170 @@ export const TransferPage: React.FC<TransferPageProps> = ({
                 </div>
               ) : (
                 <span className="text-xs text-slate-500">
-                  Type a Model Number or Barcode to auto-fetch available colours, sizes &amp; stock SIH.
+                  Type a Model Number or Barcode, set Qty, and click <strong>+ Add Model to List</strong> to add multiple models under {form.transferNo || 'one Transfer No'}.
                 </span>
               )}
 
-              <div className="flex items-center gap-2 ml-auto">
-                {form.id && (
+              {!form.id && (
+                <button
+                  type="button"
+                  onClick={handleAddToTransferList}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap ml-auto"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Model to List ({form.transferNo || 'SO'})</span>
+                </button>
+              )}
+            </div>
+
+            {/* Staged Multi-Model Items Cart for current Transfer No */}
+            {!form.id && stagedItems.length > 0 && (
+              <div className="rounded-md border border-emerald-300 bg-white overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50/80 px-3 py-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-950">
+                    <Layers className="h-4 w-4 text-emerald-700" />
+                    <span>
+                      Items Ready in Transfer {form.transferNo || 'SO'}: {stagedItems.length} item(s) &middot; Total Qty: {stagedTotalQty} pcs
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => resetForm()}
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    onClick={() => setStagedItems([])}
+                    className="text-[11px] font-bold text-red-700 hover:underline"
                   >
-                    Cancel Edit
+                    Clear List
                   </button>
-                )}
-                <button
-                  type="submit"
-                  className="rounded-md bg-blue-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
-                >
-                  {form.id ? 'Update Transfer' : 'Transfer & Deduct Stock'}
-                </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 text-left text-[11px] font-bold uppercase tracking-wider text-slate-600 border-b border-slate-200">
+                        <th className="px-3 py-1.5 w-10">#</th>
+                        <th className="px-3 py-1.5">Model Number</th>
+                        <th className="px-3 py-1.5">Colour</th>
+                        <th className="px-3 py-1.5 text-center">Size</th>
+                        <th className="px-3 py-1.5">Barcode</th>
+                        <th className="px-3 py-1.5">Item Name</th>
+                        <th className="px-3 py-1.5 text-center">Stock SIH</th>
+                        <th className="px-3 py-1.5 text-center">Transfer Qty</th>
+                        <th className="px-3 py-1.5 text-center">After Deduct</th>
+                        <th className="px-3 py-1.5">Note</th>
+                        <th className="px-3 py-1.5 text-center w-16">Remove</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {stagedItems.map((item, idx) => {
+                        const stockMatch = findMatchingStockItem(item);
+                        const baseSih = stockMatch ? stockMatch.sih : null;
+                        const otherSameSkuQty = stockMatch
+                          ? stagedItems
+                              .filter(
+                                (other) =>
+                                  other.tempId !== item.tempId &&
+                                  norm(other.modelNumber) === norm(stockMatch.modelNumber) &&
+                                  norm(other.colour) === norm(stockMatch.colour) &&
+                                  norm(other.size) === norm(stockMatch.size)
+                              )
+                              .reduce((acc, o) => acc + o.qty, 0)
+                          : 0;
+                        const afterSih =
+                          baseSih !== null
+                            ? form.status === 'Transferred'
+                              ? baseSih - otherSameSkuQty - item.qty
+                              : baseSih
+                            : null;
+
+                        return (
+                          <tr key={item.tempId} className="hover:bg-slate-50">
+                            <td className="px-3 py-1.5 font-semibold text-slate-500 tabular-nums">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-1.5 font-bold text-slate-900">
+                              {item.modelNumber || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 font-semibold text-slate-700">
+                              {item.colour || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-center font-bold text-slate-800 uppercase">
+                              {item.size || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 font-medium text-slate-600 tabular-nums">
+                              {item.barcode || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 font-medium text-slate-800">
+                              {item.itemName || item.category || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-center font-bold text-slate-700 tabular-nums">
+                              {baseSih !== null ? baseSih : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-center">
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                value={item.qty}
+                                onChange={(e) =>
+                                  handleUpdateStagedItemQty(item.tempId, Number(e.target.value))
+                                }
+                                aria-label={`Qty for ${item.modelNumber} ${item.colour} ${item.size}`}
+                                className="w-16 rounded border border-slate-300 bg-white px-2 py-0.5 text-center text-xs font-extrabold text-amber-800 tabular-nums focus:border-blue-600 focus:outline-none"
+                              />
+                            </td>
+                            <td
+                              className={`px-3 py-1.5 text-center font-extrabold tabular-nums ${
+                                afterSih === null
+                                  ? 'text-slate-400'
+                                  : afterSih < 0
+                                    ? 'text-red-700'
+                                    : 'text-emerald-700'
+                              }`}
+                            >
+                              {afterSih !== null ? afterSih : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-slate-600 max-w-[140px] truncate">
+                              {item.note || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveStagedItem(item.tempId)}
+                                className="rounded border border-red-200 p-1 text-red-600 hover:bg-red-50"
+                                title="Remove from Transfer List"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+            )}
+
+            {/* Final Submit Row */}
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-blue-200/70">
+              {form.id && (
+                <button
+                  type="button"
+                  onClick={() => resetForm()}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel Edit
+                </button>
+              )}
+              <button
+                type="submit"
+                className="rounded-md bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
+              >
+                {form.id
+                  ? 'Update Transfer'
+                  : pendingTotalCount > 1
+                    ? `Transfer & Deduct Stock (${pendingTotalCount} Items · ${pendingTotalQty} Pcs)`
+                    : 'Transfer & Deduct Stock'}
+              </button>
             </div>
           </form>
         )}

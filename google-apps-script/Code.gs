@@ -348,6 +348,9 @@ function doPost(e) {
       case 'saveTransfer':
         return jsonResponse_({ ok: true, data: saveTransfer_(ss, body.payload) });
 
+      case 'saveTransfersBatch':
+        return jsonResponse_({ ok: true, data: saveTransfersBatch_(ss, body.payload) });
+
       case 'deleteTransfer':
         return jsonResponse_({ ok: true, data: deleteTransfer_(ss, body.payload) });
 
@@ -1330,6 +1333,54 @@ function saveTransfer_(ss, payload) {
     sheet.getRange(targetRow, 1, 1, TRANSFER_HEADERS.length).setValues([rowValues]);
   } else {
     sheet.appendRow(rowValues);
+  }
+
+  refreshUaeStockSheet_(ss);
+  return readTransfers_(ss);
+}
+
+function saveTransfersBatch_(ss, payload) {
+  const sheet = getTransferSheet_(ss);
+  const list = Array.isArray(payload) ? payload : [];
+  if (list.length === 0) return readTransfers_(ss);
+
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  const rows = sheet.getDataRange().getValues();
+  const idxById = {};
+  for (var i = 1; i < rows.length; i++) {
+    const rid = String(rows[i][0] || '').trim();
+    if (rid) idxById[rid] = i + 1;
+  }
+
+  const toAppend = [];
+  for (var k = 0; k < list.length; k++) {
+    const t = list[k] || {};
+    const id = String(t.id || ('tr_' + Date.now() + '_' + k + '_' + Math.floor(Math.random() * 1000)));
+    const rowValues = [
+      id,
+      String(t.transferNo || '').trim(),
+      String(t.transferDate || '').trim(),
+      String(t.toShop || '').trim(),
+      String(t.barcode || '').trim(),
+      String(t.category || '').trim(),
+      String(t.itemName || '').trim(),
+      String(t.modelNumber || '').trim(),
+      String(t.size || '').trim(),
+      Number(t.qty) || 0,
+      String(t.note || '').trim(),
+      String(t.status || 'Transferred').trim() || 'Transferred',
+      String(t.createdAt || nowStr),
+      String(t.colour || '').trim(),
+    ];
+    if (idxById[id] !== undefined) {
+      sheet.getRange(idxById[id], 1, 1, TRANSFER_HEADERS.length).setValues([rowValues]);
+    } else {
+      toAppend.push(rowValues);
+    }
+  }
+
+  if (toAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, TRANSFER_HEADERS.length).setValues(toAppend);
   }
 
   refreshUaeStockSheet_(ss);
