@@ -1,5 +1,4 @@
 import React from 'react';
-import { DEFAULT_BRAND_LOGO } from '../services/sheetService';
 import { Country } from '../types';
 
 export interface SplashState {
@@ -32,11 +31,11 @@ export const SplashOverlay: React.FC<SplashOverlayProps> = ({ splash }) => {
       aria-live="polite"
     >
       <div className="max-w-xl w-full text-center space-y-6">
-        <div className="mx-auto inline-flex items-center justify-center rounded-2xl bg-white p-3.5 shadow-xl ring-1 ring-white/20">
+        <div className="mx-auto inline-flex items-center justify-center rounded-2xl bg-white px-5 py-4 shadow-xl ring-1 ring-white/20">
           <img
-            src={DEFAULT_BRAND_LOGO}
+            src="/assets/aistudio/Sara_516f363a.png"
             alt="Sara Online Store"
-            className="h-20 w-20 object-contain"
+            className="h-24 w-auto object-contain"
           />
         </div>
 

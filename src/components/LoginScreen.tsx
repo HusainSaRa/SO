@@ -106,7 +106,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             ) : (
               <div className="flex items-center gap-3">
                 <img
-                  src="/assets/aistudio/download_516f363a.png"
+                  src="/assets/aistudio/Sara_516f363a.png"
                   alt="Sara Online Store Logo"
                   className="h-16 sm:h-20 w-auto shrink-0 object-contain"
                 />
