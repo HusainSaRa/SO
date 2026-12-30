@@ -42,6 +42,7 @@ import { PaymentStatusPage } from './components/PaymentStatusPage';
 import { AppsScriptModal } from './components/AppsScriptModal';
 import { LoginScreen } from './components/LoginScreen';
 import { SplashOverlay, SplashState } from './components/SplashOverlay';
+import { CountryFlag } from './components/CountryFlag';
 
 export default function App() {
   const [page, setPage] = useState<AppPage>('credentials');
@@ -272,14 +273,15 @@ export default function App() {
       {/* Desktop Sidebar */}
       {sidebarOpen && (
         <aside className="no-print hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
-          <div className="flex h-16 items-center justify-between px-4 border-b border-slate-800 bg-slate-900">
-            <span className="text-lg font-bold tracking-tight text-white whitespace-nowrap">
-              SARA PLAZA
+          <div className="flex h-16 items-center justify-between gap-2 px-3 border-b border-slate-800 bg-slate-900">
+            <span className="inline-flex items-center gap-1.5 text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+              <span>SARA PLAZA</span>
+              <CountryFlag country={session.country} className="h-3.5 w-5 ring-1 ring-white/25" />
             </span>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 hover:text-white whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 hover:text-white whitespace-nowrap shrink-0"
               title="Hide Sidebar (Full Screen View)"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
@@ -357,7 +359,10 @@ export default function App() {
           />
           <aside className="relative z-50 flex w-64 flex-col bg-white border-r border-slate-200">
             <div className="flex h-16 items-center justify-between px-5 border-b border-slate-800 bg-slate-900">
-              <span className="text-xl font-bold tracking-tight text-white">SARA PLAZA</span>
+              <span className="inline-flex items-center gap-2 text-xl font-bold tracking-tight text-white whitespace-nowrap">
+                <span>SARA PLAZA</span>
+                <CountryFlag country={session.country} className="h-4 w-6 ring-1 ring-white/25" />
+              </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}

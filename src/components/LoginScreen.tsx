@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, FileSpreadsheet, LogIn, Plus } from 'lucide-react';
 import { Country, Credential, SessionUser } from '../types';
 import { authenticateUser, saveCredential } from '../services/sheetService';
+import { CountryFlag } from './CountryFlag';
 
 interface LoginScreenProps {
   credentials: Credential[];
@@ -104,11 +105,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Create First Account
               </h1>
             ) : (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3.5">
                 <img
                   src="/assets/aistudio/Sara_516f363a.png"
                   alt="Sara Online Store Logo"
-                  className="h-16 sm:h-20 w-auto shrink-0 object-contain"
+                  className="h-24 sm:h-28 w-auto shrink-0 object-contain"
                 />
                 <h1 className="font-brand text-2xl sm:text-3xl font-extrabold tracking-tight text-blue-700 leading-tight">
                   Sara Online Store
@@ -145,6 +146,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   >
                     {country === c && <CheckCircle2 className="h-3.5 w-3.5" />}
                     <span>{c}</span>
+                    <CountryFlag country={c} className="h-3.5 w-5" />
                   </button>
                 ))}
               </div>
