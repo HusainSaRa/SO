@@ -50,9 +50,18 @@ export interface OrderRow {
   shippingCharges: number;
   paymentMode: string;
   deliveryBy: string;
+  paymentStatus?: string;
 }
 
-export type AppPage = 'credentials' | 'data' | 'invoices' | 'commercial' | 'stock' | 'transfer' | 'reports';
+export type AppPage =
+  | 'credentials'
+  | 'data'
+  | 'invoices'
+  | 'commercial'
+  | 'stock'
+  | 'transfer'
+  | 'payment_status'
+  | 'reports';
 
 export interface SessionUser {
   userName: string;

@@ -9,6 +9,7 @@ import {
   StockItem,
   TransferRecord,
 } from '../types';
+import { PaymentStatusValue, resolvePaymentStatus } from '../utils/paymentStatus';
 
 const STORAGE_KEYS = {
   SCRIPT_URL: 'gulfsheet_gas_url',
@@ -343,24 +344,32 @@ export async function saveCustomer(country: Country, customer: Customer): Promis
   return normalizedCustomer;
 }
 
+function normalizeOrderRow(row: OrderRow): OrderRow {
+  return {
+    ...row,
+    paymentStatus: resolvePaymentStatus(row.paymentStatus, row.paymentMode),
+  };
+}
+
 export async function fetchOrders(country: Country): Promise<OrderRow[]> {
   if (getSavedScriptUrl()) {
     const res = await callGas<{ ok: boolean; data: OrderRow[] }>('getOrders', { country });
+    const normalized = (Array.isArray(res.data) ? res.data : []).map(normalizeOrderRow);
     const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
     const otherCountries = all.filter((o) => o.sheetCountry !== country);
-    writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
-    return res.data;
+    writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...normalized]);
+    return normalized;
   }
 
   const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
-  return all.filter((o) => o.sheetCountry === country);
+  return all.filter((o) => o.sheetCountry === country).map(normalizeOrderRow);
 }
 
 export async function saveOrder(country: Country, order: OrderRow): Promise<OrderRow[]> {
-  const scopedOrder: OrderRow = {
+  const scopedOrder: OrderRow = normalizeOrderRow({
     ...order,
     sheetCountry: country,
-  };
+  });
 
   const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
   const idx = all.findIndex(
@@ -383,21 +392,24 @@ export async function saveOrder(country: Country, order: OrderRow): Promise<Orde
       if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
         const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
         const otherCountries = latest.filter((o) => o.sheetCountry !== country);
-        writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
+        writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data.map(normalizeOrderRow)]);
       }
     });
   }
 
   return updatedAll
     .filter((o) => o.sheetCountry === country)
+    .map(normalizeOrderRow)
     .sort((a, b) => Number(a.sNo) - Number(b.sNo));
 }
 
 export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]): Promise<OrderRow[]> {
-  const scopedList: OrderRow[] = ordersList.map((o) => ({
-    ...o,
-    sheetCountry: country,
-  }));
+  const scopedList: OrderRow[] = ordersList.map((o) =>
+    normalizeOrderRow({
+      ...o,
+      sheetCountry: country,
+    })
+  );
 
   const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
   let updatedAll = [...all];
@@ -425,7 +437,7 @@ export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]):
         if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
           const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
           const otherCountries = latest.filter((o) => o.sheetCountry !== country);
-          writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data]);
+          writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data.map(normalizeOrderRow)]);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
@@ -445,6 +457,62 @@ export async function saveOrdersBatch(country: Country, ordersList: OrderRow[]):
 
   return updatedAll
     .filter((o) => o.sheetCountry === country)
+    .map(normalizeOrderRow)
+    .sort((a, b) => Number(a.sNo) - Number(b.sNo));
+}
+
+export async function updatePaymentStatusForInvoice(
+  country: Country,
+  match: { hdposInvoiceNumber: string; orderIds: string[]; rowIds: string[] },
+  nextStatus: PaymentStatusValue
+): Promise<OrderRow[]> {
+  const cleanInv = (match.hdposInvoiceNumber || '').trim().toUpperCase();
+  const orderIdSet = new Set(match.orderIds.map((id) => id.trim().toUpperCase()).filter(Boolean));
+  const rowIdSet = new Set(match.rowIds);
+
+  const all = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+  const updatedAll = all.map((o) => {
+    if (o.sheetCountry !== country) return o;
+    const rowInv = (o.hdposInvoiceNumber || '').trim().toUpperCase();
+    const rowOrd = (o.orderId || '').trim().toUpperCase();
+    const isMatch = cleanInv
+      ? rowInv === cleanInv
+      : rowIdSet.has(o.id) || (rowOrd && orderIdSet.has(rowOrd));
+    return isMatch ? { ...o, paymentStatus: nextStatus } : o;
+  });
+  writeStorage(STORAGE_KEYS.ORDERS, updatedAll);
+
+  if (getSavedScriptUrl()) {
+    enqueueGasWrite(async () => {
+      try {
+        const res = await callGas<{ ok: boolean; data: OrderRow[] }>('updatePaymentStatus', {
+          country,
+          payload: {
+            hdposInvoiceNumber: match.hdposInvoiceNumber.trim(),
+            orderIds: match.orderIds,
+            paymentStatus: nextStatus,
+          },
+        });
+        if (pendingSyncCount <= 1 && Array.isArray(res.data)) {
+          const latest = readStorage<OrderRow[]>(STORAGE_KEYS.ORDERS, []);
+          const otherCountries = latest.filter((o) => o.sheetCountry !== country);
+          writeStorage(STORAGE_KEYS.ORDERS, [...otherCountries, ...res.data.map(normalizeOrderRow)]);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('Unknown POST action')) {
+          throw new Error(
+            'Payment status saved locally. Update Code.gs (New Version) in Apps Script to sync PAYMENT STATUS column.'
+          );
+        }
+        throw err;
+      }
+    });
+  }
+
+  return updatedAll
+    .filter((o) => o.sheetCountry === country)
+    .map(normalizeOrderRow)
     .sort((a, b) => Number(a.sNo) - Number(b.sNo));
 }
 
@@ -529,21 +597,21 @@ export async function syncReportsToGoogleSheet(): Promise<{
   if (!getSavedScriptUrl()) {
     return {
       ok: false,
-      message: 'Connect Google Script URL first to sync all 8 reports to Google Sheets.',
+      message: 'Connect Google Script URL first to sync all 9 reports & Payment Status to Google Sheets.',
     };
   }
   try {
     await callGas<{ ok: boolean; data?: { syncedReports?: number } }>('syncReports');
     return {
       ok: true,
-      message: 'All 8 combined UAE & OMAN reports synced to Google Sheets.',
+      message: 'All 9 combined UAE & OMAN reports (incl. Monthly) & Payment Status synced to Google Sheets.',
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to sync reports.';
     if (msg.includes('Unknown POST action')) {
       return {
         ok: false,
-        message: 'Update Code.gs in Google Apps Script and deploy a New Version to create the 8 Report tabs.',
+        message: 'Update Code.gs in Google Apps Script and deploy a New Version to create the 9 Report tabs & Payment Status.',
       };
     }
     return {

@@ -106,6 +106,18 @@ export interface ShippingTypeReportRow {
   totalAfterShipping: number;
 }
 
+export interface MonthlyReportRow {
+  month: string;
+  monthNum: number;
+  totalInvoice: number;
+  totalQtySold: number;
+  totalBeforeShipping: number;
+  shippingCharges: number;
+  totalAfterShipping: number;
+  asp: number;
+  contributionRatio: number;
+}
+
 export interface AllEightReports {
   uniqueOrders: UniqueOrderSummary[];
   customerWise: CustomerWiseReportRow[];
@@ -478,3 +490,47 @@ export function buildAllEightReports(rows: OrderRow[], country: Country): AllEig
     shippingTypeReport,
   };
 }
+
+export function buildMonthlyReport(
+  uniqueOrders: UniqueOrderSummary[],
+  yearFilter: string
+): MonthlyReportRow[] {
+  const scopedOrders =
+    yearFilter && yearFilter !== 'ALL'
+      ? uniqueOrders.filter((ord) => ord.year === yearFilter)
+      : uniqueOrders;
+
+  const monthMap = new Map<number, MonthlyReportRow>();
+  let totalAfterShipAll = 0;
+
+  for (const ord of scopedOrders) {
+    totalAfterShipAll += ord.afterShipping;
+    const key = ord.monthNum;
+    const curr = monthMap.get(key) || {
+      month: ord.month,
+      monthNum: ord.monthNum,
+      totalInvoice: 0,
+      totalQtySold: 0,
+      totalBeforeShipping: 0,
+      shippingCharges: 0,
+      totalAfterShipping: 0,
+      asp: 0,
+      contributionRatio: 0,
+    };
+    curr.totalInvoice += 1;
+    curr.totalQtySold += ord.qty;
+    curr.totalBeforeShipping += ord.beforeShipping;
+    curr.shippingCharges += ord.shippingCharges;
+    curr.totalAfterShipping += ord.afterShipping;
+    curr.asp = curr.totalQtySold > 0 ? curr.totalBeforeShipping / curr.totalQtySold : 0;
+    monthMap.set(key, curr);
+  }
+
+  return Array.from(monthMap.values())
+    .map((r) => ({
+      ...r,
+      contributionRatio: totalAfterShipAll > 0 ? (r.totalAfterShipping / totalAfterShipAll) * 100 : 0,
+    }))
+    .sort((a, b) => a.monthNum - b.monthNum);
+}
+

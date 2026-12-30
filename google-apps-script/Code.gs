@@ -25,6 +25,8 @@ const SHEET_REPORT_YEAR_CMP = 'Report_Year_Comparison';
 const SHEET_REPORT_SOURCE = 'Report_Source';
 const SHEET_REPORT_CUST_TYPE = 'Report_Customer_Type';
 const SHEET_REPORT_SHIP_TYPE = 'Report_Shipping_Type';
+const SHEET_REPORT_MONTHLY = 'Report_Monthly';
+const SHEET_PAYMENT_STATUS = 'Payment_Status';
 const SHEET_UAE_COMMERCIAL_INVOICES = 'UAE_Commercial_Invoices';
 const SHEET_UAE_STOCK = 'UAE_Stock';
 const SHEET_UAE_TRANSFERS = 'UAE_Transfers';
@@ -74,6 +76,7 @@ const DATA_HEADERS = [
   'SHIPPING CHARGES',
   'PAYMENT MODE',
   'DELIVERY BY',
+  'PAYMENT STATUS',
 ];
 
 const INVOICE_HEADERS = [
@@ -108,6 +111,8 @@ const REPORT_YEAR_CMP_HEADERS = ['REGION', 'MONTH', 'YEAR', 'QTY SOLD', 'SALES A
 const REPORT_SOURCE_HEADERS = ['REGION', 'SOURCE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL AMOUNT', 'AVERAGE PER INVOICE', 'AVERAGE PER PIECE PRICE', 'AVERAGE QTY PER INVOICE'];
 const REPORT_CUST_TYPE_HEADERS = ['REGION', 'CUSTOMER TYPE', 'CUSTOMER COUNT', 'ORDERS COUNT', 'TOTAL SOLD QTY', 'TOTAL AMOUNT', 'ASP', 'CUSTOMER SHARES %'];
 const REPORT_SHIP_TYPE_HEADERS = ['REGION', 'SHIPPING TYPE', 'TOTAL INVOICE', 'TOTAL QTY', 'TOTAL BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AFTER SHIPPING'];
+const REPORT_MONTHLY_HEADERS = ['REGION', 'YEAR', 'MONTH', 'TOTAL INVOICE', 'TOTAL QTY SOLD', 'TOTAL AMOUNT BEFORE SHIPPING', 'SHIPPING CHARGES', 'TOTAL AMOUNT AFTER SHIPPING', 'ASP', 'CONTRIBUTION RATIO'];
+const PAYMENT_STATUS_HEADERS = ['REGION', 'HDPOS INVOICE NUMBER', 'ORDER ID', 'CUSTOMER NAME', 'DATE OF INVOICE', 'PAYMENT MODE', 'DELIVERY BY', 'AMOUNT', 'STATUS'];
 const COMMERCIAL_INVOICE_HEADERS = [
   'INVOICE NO',
   'INVOICE DATE',
@@ -186,6 +191,8 @@ function ensureSheets_() {
   initSheet_(ss, SHEET_REPORT_SOURCE, REPORT_SOURCE_HEADERS);
   initSheet_(ss, SHEET_REPORT_CUST_TYPE, REPORT_CUST_TYPE_HEADERS);
   initSheet_(ss, SHEET_REPORT_SHIP_TYPE, REPORT_SHIP_TYPE_HEADERS);
+  initSheet_(ss, SHEET_REPORT_MONTHLY, REPORT_MONTHLY_HEADERS);
+  initSheet_(ss, SHEET_PAYMENT_STATUS, PAYMENT_STATUS_HEADERS);
   initSheet_(ss, SHEET_BRAND_SETTINGS, BRAND_HEADERS);
   return ss;
 }
@@ -208,6 +215,35 @@ function initSheet_(ss, name, headers) {
 
 function getDataSheetName_(country) {
   return String(country).toUpperCase() === 'OMAN' ? SHEET_OMAN_DATA : SHEET_UAE_DATA;
+}
+
+function getDataSheet_(ss, country) {
+  const name = getDataSheetName_(country);
+  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const paymentStatusCol = DATA_HEADERS.indexOf('PAYMENT STATUS') + 1;
+  if (paymentStatusCol > 0) {
+    const headerVal = String(sheet.getRange(1, paymentStatusCol).getValue() || '').trim();
+    if (!headerVal) {
+      const cell = sheet.getRange(1, paymentStatusCol);
+      cell.setValue('PAYMENT STATUS');
+      cell.setFontWeight('bold');
+      cell.setBackground('#0F172A');
+      cell.setFontColor('#FFFFFF');
+    }
+  }
+  return sheet;
+}
+
+function isCodMode_(paymentMode) {
+  const m = String(paymentMode || '').trim().toUpperCase();
+  return m === 'COD' || m === 'CASH ON DELIVERY';
+}
+
+function resolvePaymentStatus_(rawStatus, paymentMode) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (s === 'received' || s === 'rcvd') return 'Received';
+  if (s === 'pending') return 'Pending';
+  return isCodMode_(paymentMode) ? 'Pending' : 'Received';
 }
 
 function getCustomerSheetName_(country) {
@@ -268,9 +304,18 @@ function doPost(e) {
     const action = body.action || '';
 
     switch (action) {
-      case 'ping':
+      case 'ping': {
         ensureSheets_();
+        const monthlySheet = ss.getSheetByName(SHEET_REPORT_MONTHLY);
+        const paymentSheet = ss.getSheetByName(SHEET_PAYMENT_STATUS);
+        if (monthlySheet && monthlySheet.getLastRow() <= 1) {
+          rebuildAllReports_(ss);
+        }
+        if (paymentSheet && paymentSheet.getLastRow() <= 1) {
+          rebuildPaymentStatusSheet_(ss);
+        }
         return jsonResponse_({ ok: true, spreadsheetName: ss.getName() });
+      }
 
       case 'getCredentials':
         return jsonResponse_({ ok: true, data: readCredentials_(ss) });
@@ -302,6 +347,9 @@ function doPost(e) {
       case 'saveOrdersBatch':
         return jsonResponse_({ ok: true, data: saveOrdersBatch_(ss, body.country, body.payload) });
 
+      case 'updatePaymentStatus':
+        return jsonResponse_({ ok: true, data: updatePaymentStatus_(ss, body.country, body.payload) });
+
       case 'deleteOrder':
         return jsonResponse_({ ok: true, data: deleteOrder_(ss, body.country, body.payload) });
 
@@ -318,6 +366,7 @@ function doPost(e) {
       case 'syncReports': {
         ensureSheets_();
         const data = rebuildAllReports_(ss);
+        rebuildPaymentStatusSheet_(ss);
         return jsonResponse_({ ok: true, data: data });
       }
 
@@ -498,8 +547,7 @@ function saveCustomer_(ss, country, cust) {
 }
 
 function readOrders_(ss, country) {
-  const name = getDataSheetName_(country);
-  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const sheet = getDataSheet_(ss, country);
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
   const cleanCountry = String(country).toUpperCase() === 'OMAN' ? 'OMAN' : 'UAE';
@@ -531,6 +579,7 @@ function readOrders_(ss, country) {
     shippingCharges: Number(r[22]) || 0,
     paymentMode: String(r[23] || ''),
     deliveryBy: String(r[24] || ''),
+    paymentStatus: resolvePaymentStatus_(r[25], r[23]),
   }));
 }
 
@@ -569,12 +618,12 @@ function toOrderRowValues_(country, order, nextSNo) {
     Number(order.shippingCharges) || 0,
     String(order.paymentMode || '').trim(),
     String(order.deliveryBy || '').trim(),
+    resolvePaymentStatus_(order.paymentStatus, order.paymentMode),
   ];
 }
 
 function saveOrder_(ss, country, order) {
-  const name = getDataSheetName_(country);
-  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const sheet = getDataSheet_(ss, country);
   const rows = sheet.getDataRange().getValues();
   let targetRow = -1;
 
@@ -597,12 +646,12 @@ function saveOrder_(ss, country, order) {
   if (String(country).toUpperCase() === 'UAE') {
     refreshUaeStockSheet_(ss);
   }
+  rebuildPaymentStatusSheet_(ss);
   return readOrders_(ss, country);
 }
 
 function deleteOrder_(ss, country, payload) {
-  const name = getDataSheetName_(country);
-  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const sheet = getDataSheet_(ss, country);
   const rows = sheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
     if (Number(rows[i][2]) === Number(payload.sNo) && String(rows[i][1]) === String(payload.orderId)) {
@@ -613,6 +662,7 @@ function deleteOrder_(ss, country, payload) {
   if (String(country).toUpperCase() === 'UAE') {
     refreshUaeStockSheet_(ss);
   }
+  rebuildPaymentStatusSheet_(ss);
   return readOrders_(ss, country);
 }
 
@@ -620,8 +670,7 @@ function saveOrdersBatch_(ss, country, ordersList) {
   const list = Array.isArray(ordersList) ? ordersList : [];
   if (list.length === 0) return readOrders_(ss, country);
 
-  const name = getDataSheetName_(country);
-  const sheet = ss.getSheetByName(name) || initSheet_(ss, name, DATA_HEADERS);
+  const sheet = getDataSheet_(ss, country);
   const rows = sheet.getDataRange().getValues();
   let maxSNo = rows.length > 1 ? Math.max(...rows.slice(1).map(r => Number(r[2]) || 0)) : 0;
   const toAppend = [];
@@ -651,9 +700,42 @@ function saveOrdersBatch_(ss, country, ordersList) {
   if (String(country).toUpperCase() === 'UAE') {
     refreshUaeStockSheet_(ss);
   }
+  rebuildPaymentStatusSheet_(ss);
   const orders = readOrders_(ss, country);
   orders.sort((a, b) => Number(a.sNo) - Number(b.sNo));
   return orders;
+}
+
+function updatePaymentStatus_(ss, country, payload) {
+  const sheet = getDataSheet_(ss, country);
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+
+  const targetInv = String((payload && payload.hdposInvoiceNumber) || '').trim().toUpperCase();
+  const rawOrderIds = payload && Array.isArray(payload.orderIds) ? payload.orderIds : [];
+  const orderIdSet = {};
+  for (let i = 0; i < rawOrderIds.length; i++) {
+    const cleanOrd = String(rawOrderIds[i] || '').trim().toUpperCase();
+    if (cleanOrd) orderIdSet[cleanOrd] = true;
+  }
+
+  const nextStatus =
+    String((payload && payload.paymentStatus) || '').trim().toLowerCase() === 'pending'
+      ? 'Pending'
+      : 'Received';
+  const statusCol = DATA_HEADERS.indexOf('PAYMENT STATUS') + 1;
+
+  for (let i = 1; i < rows.length; i++) {
+    const rowInv = String(rows[i][16] || '').trim().toUpperCase();
+    const rowOrd = String(rows[i][1] || '').trim().toUpperCase();
+    const matched = targetInv ? rowInv === targetInv : Boolean(rowOrd && orderIdSet[rowOrd]);
+    if (matched) {
+      sheet.getRange(i + 1, statusCol).setValue(nextStatus);
+    }
+  }
+
+  rebuildPaymentStatusSheet_(ss);
+  return readOrders_(ss, country);
 }
 
 function syncAll_(ss, payload) {
@@ -958,6 +1040,19 @@ function buildRegionReportRows_(orders, region) {
     return [region, r.type, r.inv, r.qty, roundMetric_(r.before, dec), roundMetric_(r.ship, dec), roundMetric_(r.after, dec)];
   });
 
+  // 9. Monthly Report (contribution ratio calculated within each Year)
+  const yearTotalsAfterShip = {};
+  for (let i = 0; i < yearList.length; i++) {
+    const yr = yearList[i].year;
+    yearTotalsAfterShip[yr] = (yearTotalsAfterShip[yr] || 0) + yearList[i].after;
+  }
+  const monthlyRows = yearList.map(function(r) {
+    const asp = r.qty > 0 ? r.before / r.qty : 0;
+    const yrTotal = yearTotalsAfterShip[r.year] || 0;
+    const ratio = yrTotal > 0 ? (r.after / yrTotal) * 100 : 0;
+    return [region, r.year, r.month, r.inv, r.qty, roundMetric_(r.before, dec), roundMetric_(r.ship, dec), roundMetric_(r.after, dec), roundMetric_(asp, dec), roundMetric_(ratio, 2) + '%'];
+  });
+
   return {
     customerRows: customerRows,
     yearRows: yearRows,
@@ -967,6 +1062,7 @@ function buildRegionReportRows_(orders, region) {
     sourceRows: sourceRows,
     custTypeRows: custTypeRows,
     shipTypeRows: shipTypeRows,
+    monthlyRows: monthlyRows,
   };
 }
 
@@ -1007,12 +1103,109 @@ function rebuildAllReports_(ss) {
   writeReportSheet_(ss, SHEET_REPORT_SOURCE, REPORT_SOURCE_HEADERS, uae.sourceRows.concat(oman.sourceRows));
   writeReportSheet_(ss, SHEET_REPORT_CUST_TYPE, REPORT_CUST_TYPE_HEADERS, uae.custTypeRows.concat(oman.custTypeRows));
   writeReportSheet_(ss, SHEET_REPORT_SHIP_TYPE, REPORT_SHIP_TYPE_HEADERS, uae.shipTypeRows.concat(oman.shipTypeRows));
+  writeReportSheet_(ss, SHEET_REPORT_MONTHLY, REPORT_MONTHLY_HEADERS, uae.monthlyRows.concat(oman.monthlyRows));
 
   return {
-    syncedReports: 8,
+    syncedReports: 9,
     uaeOrders: uaeOrders.length,
     omanOrders: omanOrders.length,
   };
+}
+
+function buildPaymentStatusRows_(orders, region) {
+  const dec = region === 'OMAN' ? 3 : 2;
+  const map = {};
+  for (let i = 0; i < orders.length; i++) {
+    const row = orders[i];
+    const rawInv = String(row.hdposInvoiceNumber || '').trim();
+    const rawOrd = String(row.orderId || '').trim();
+    const key = rawInv ? 'INV:' + rawInv.toUpperCase() : 'ORD:' + (rawOrd || row.id).toUpperCase();
+    const rowStatus = resolvePaymentStatus_(row.paymentStatus, row.paymentMode);
+    const amt = (Number(row.afterDiscountPrice) || 0) + (Number(row.shippingCharges) || 0);
+    if (!map[key]) {
+      map[key] = {
+        region: region,
+        hdposInvoiceNumber: rawInv,
+        orderIds: rawOrd ? [rawOrd] : [],
+        customerName: String(row.customerName || '').trim(),
+        dateOfInvoice: String(row.dateOfInvoice || '').trim(),
+        paymentMode: String(row.paymentMode || '').trim(),
+        deliveryBy: String(row.deliveryBy || '').trim(),
+        amount: amt,
+        status: rowStatus,
+      };
+    } else {
+      const ex = map[key];
+      ex.amount += amt;
+      if (rawOrd && ex.orderIds.indexOf(rawOrd) === -1) ex.orderIds.push(rawOrd);
+      if (!ex.customerName && row.customerName) ex.customerName = String(row.customerName).trim();
+      if (!ex.dateOfInvoice && row.dateOfInvoice) ex.dateOfInvoice = String(row.dateOfInvoice).trim();
+      if (!ex.paymentMode && row.paymentMode) ex.paymentMode = String(row.paymentMode).trim();
+      if (!ex.deliveryBy && row.deliveryBy) ex.deliveryBy = String(row.deliveryBy).trim();
+      if (rowStatus === 'Pending') ex.status = 'Pending';
+    }
+  }
+  const items = Object.keys(map).map(function(k) { return map[k]; });
+  items.sort(function(a, b) {
+    if (a.status !== b.status) return a.status === 'Pending' ? -1 : 1;
+    const dCmp = String(b.dateOfInvoice || '').localeCompare(String(a.dateOfInvoice || ''));
+    if (dCmp !== 0) return dCmp;
+    return String(b.hdposInvoiceNumber || b.orderIds[0] || '').localeCompare(String(a.hdposInvoiceNumber || a.orderIds[0] || ''));
+  });
+  return items.map(function(it) {
+    return [
+      it.region,
+      it.hdposInvoiceNumber || '',
+      it.orderIds.join(' / '),
+      it.customerName || '',
+      it.dateOfInvoice || '',
+      it.paymentMode || '',
+      it.deliveryBy || '',
+      roundMetric_(it.amount, dec),
+      it.status,
+    ];
+  });
+}
+
+function rebuildPaymentStatusSheet_(ss) {
+  const uaeOrders = readOrders_(ss, 'UAE');
+  const omanOrders = readOrders_(ss, 'OMAN');
+  const rows = buildPaymentStatusRows_(uaeOrders, 'UAE').concat(buildPaymentStatusRows_(omanOrders, 'OMAN'));
+
+  const sheet = ss.getSheetByName(SHEET_PAYMENT_STATUS) || initSheet_(ss, SHEET_PAYMENT_STATUS, PAYMENT_STATUS_HEADERS);
+  const existingFilter = sheet.getFilter();
+  if (existingFilter) {
+    existingFilter.remove();
+  }
+  const headerRange = sheet.getRange(1, 1, 1, PAYMENT_STATUS_HEADERS.length);
+  headerRange.setValues([PAYMENT_STATUS_HEADERS]);
+  headerRange.setFontWeight('bold');
+  headerRange.setBackground('#0F172A');
+  headerRange.setFontColor('#FFFFFF');
+  sheet.setFrozenRows(1);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), PAYMENT_STATUS_HEADERS.length)).clearContent().setBackground(null).setFontColor(null).setFontWeight('normal');
+  }
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, PAYMENT_STATUS_HEADERS.length).setValues(rows);
+    const statusCol = PAYMENT_STATUS_HEADERS.length;
+    const statusBgs = [];
+    const statusColors = [];
+    const statusWeights = [];
+    for (let i = 0; i < rows.length; i++) {
+      const isPending = String(rows[i][statusCol - 1]) === 'Pending';
+      statusBgs.push([isPending ? '#FEE2E2' : '#D1FAE5']);
+      statusColors.push([isPending ? '#B91C1C' : '#047857']);
+      statusWeights.push(['bold']);
+    }
+    const statusRange = sheet.getRange(2, statusCol, rows.length, 1);
+    statusRange.setBackgrounds(statusBgs);
+    statusRange.setFontColors(statusColors);
+    statusRange.setFontWeights(statusWeights);
+  }
+  sheet.getRange(1, 1, Math.max(1, rows.length + 1), PAYMENT_STATUS_HEADERS.length).createFilter();
 }
 
 function readBrandAssets_(ss) {

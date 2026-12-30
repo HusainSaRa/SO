@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, RefreshCw, RotateCcw } from 'lucide-react';
 import { Country, OrderRow } from '../types';
 import { formatMoney, syncReportsToGoogleSheet } from '../services/sheetService';
-import { buildAllEightReports } from '../utils/reportCalculations';
+import { buildAllEightReports, buildMonthlyReport } from '../utils/reportCalculations';
 
 interface ReportsPageProps {
   country: Country;
@@ -18,10 +18,11 @@ type ReportTabId =
   | 'year_cmp'
   | 'source'
   | 'customer_type'
-  | 'shipping_type';
+  | 'shipping_type'
+  | 'monthly';
 
 const REPORT_TABS: { id: ReportTabId; label: string }[] = [
-  { id: 'all', label: 'All 8 Reports' },
+  { id: 'all', label: 'All Reports' },
   { id: 'customer', label: '1. Customer Wise' },
   { id: 'year', label: '2. Year Wise' },
   { id: 'country', label: '3. Country Wise' },
@@ -30,6 +31,7 @@ const REPORT_TABS: { id: ReportTabId; label: string }[] = [
   { id: 'source', label: '6. Source Report' },
   { id: 'customer_type', label: '7. Customer Type' },
   { id: 'shipping_type', label: '8. Shipping Type' },
+  { id: 'monthly', label: '9. Monthly Report' },
 ];
 
 function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
@@ -54,6 +56,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ country, orders }) => 
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [monthlyYearFilter, setMonthlyYearFilter] = useState('ALL');
   const [activeTab, setActiveTab] = useState<ReportTabId>('all');
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -76,6 +79,48 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ country, orders }) => 
   }, [orders, statusFilter, fromDate, toDate]);
 
   const reports = useMemo(() => buildAllEightReports(filteredRows, country), [filteredRows, country]);
+
+  const availableYears = useMemo(() => {
+    const set = new Set<string>();
+    reports.uniqueOrders.forEach((ord) => {
+      if (ord.year) set.add(ord.year);
+    });
+    return Array.from(set).sort((a, b) => {
+      if (a === 'Unspecified') return 1;
+      if (b === 'Unspecified') return -1;
+      return b.localeCompare(a);
+    });
+  }, [reports.uniqueOrders]);
+
+  const effectiveMonthlyYear =
+    monthlyYearFilter !== 'ALL' && availableYears.includes(monthlyYearFilter)
+      ? monthlyYearFilter
+      : 'ALL';
+
+  const monthlyReport = useMemo(
+    () => buildMonthlyReport(reports.uniqueOrders, effectiveMonthlyYear),
+    [reports.uniqueOrders, effectiveMonthlyYear]
+  );
+
+  const monthlyTotals = useMemo(() => {
+    return monthlyReport.reduce(
+      (acc, r) => {
+        acc.totalInvoice += r.totalInvoice;
+        acc.totalQtySold += r.totalQtySold;
+        acc.totalBeforeShipping += r.totalBeforeShipping;
+        acc.shippingCharges += r.shippingCharges;
+        acc.totalAfterShipping += r.totalAfterShipping;
+        return acc;
+      },
+      {
+        totalInvoice: 0,
+        totalQtySold: 0,
+        totalBeforeShipping: 0,
+        shippingCharges: 0,
+        totalAfterShipping: 0,
+      }
+    );
+  }, [monthlyReport]);
 
   const totals = useMemo(() => {
     return reports.uniqueOrders.reduce(
@@ -170,14 +215,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ country, orders }) => 
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-blue-50 px-3.5 py-1.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? 'Syncing 8 Reports...' : 'Sync 8 Reports to Google Sheet'}
+              {syncing ? 'Syncing 9 Reports...' : 'Sync 9 Reports to Google Sheet'}
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-500">
           <span>
-            Viewing <strong className="text-slate-900">{country}</strong> Reports (Unique Order ID aggregation). Saving any invoice auto-updates all 8 combined UAE &amp; OMAN Report sheets.
+            Viewing <strong className="text-slate-900">{country}</strong> Reports (Unique Order ID aggregation). Saving or syncing updates all 9 combined UAE &amp; OMAN Report sheets and Payment Status.
           </span>
           {syncNotice && (
             <span className={`font-semibold ${syncNotice.ok ? 'text-emerald-700' : 'text-red-700'}`}>
@@ -651,6 +696,121 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ country, orders }) => 
               </table>
             </ReportSection>
           )}
+          {/* 9. MONTHLY REPORT */}
+          {showSection('monthly') && (
+            <ReportSection
+              title="9. Monthly Report"
+              subtitle={
+                effectiveMonthlyYear === 'ALL'
+                  ? 'Month-wise summary across all years (Unique Order IDs)'
+                  : `Month-wise summary for Year ${effectiveMonthlyYear} (Unique Order IDs)`
+              }
+              controls={
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="monthly-report-year"
+                    className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+                  >
+                    Year:
+                  </label>
+                  <select
+                    id="monthly-report-year"
+                    value={effectiveMonthlyYear}
+                    onChange={(e) => setMonthlyYearFilter(e.target.value)}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                  >
+                    <option value="ALL">All Years</option>
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              }
+              onExport={() =>
+                downloadCsvFile(
+                  `${country}_9_Monthly_Report_${effectiveMonthlyYear === 'ALL' ? 'All_Years' : effectiveMonthlyYear}.csv`,
+                  [
+                    'REGION',
+                    'YEAR',
+                    'MONTH',
+                    'TOTAL INVOICE',
+                    'TOTAL QTY SOLD',
+                    'TOTAL AMOUNT BEFORE SHIPPING',
+                    'SHIPPING CHARGES',
+                    'TOTAL AMOUNT AFTER SHIPPING',
+                    'ASP',
+                    'CONTRIBUTION RATIO',
+                  ],
+                  monthlyReport.map((r) => [
+                    country,
+                    effectiveMonthlyYear === 'ALL' ? 'All Years' : effectiveMonthlyYear,
+                    r.month,
+                    r.totalInvoice,
+                    r.totalQtySold,
+                    fmt(r.totalBeforeShipping),
+                    fmt(r.shippingCharges),
+                    fmt(r.totalAfterShipping),
+                    fmt(r.asp),
+                    `${r.contributionRatio.toFixed(2)}%`,
+                  ])
+                )
+              }
+            >
+              <table className="w-full border-collapse text-left text-[13px]">
+                <thead>
+                  <tr className="bg-slate-800 text-xs font-bold text-white">
+                    <th className="px-4 py-3 whitespace-nowrap">MONTH</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">TOTAL INVOICE</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">TOTAL QTY SOLD</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">TOTAL AMOUNT BEFORE SHIPPING</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">SHIPPING CHARGES</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">TOTAL AMOUNT AFTER SHIPPING</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">ASP</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">CONTRIBUTION RATIO</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {monthlyReport.map((r) => (
+                    <tr key={r.monthNum} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">{r.month}</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-blue-700 tabular-nums">{r.totalInvoice}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{r.totalQtySold}</td>
+                      <td className="px-4 py-2.5 text-right font-medium text-slate-800 tabular-nums">{formatMoney(r.totalBeforeShipping, country)}</td>
+                      <td className="px-4 py-2.5 text-right text-slate-700 tabular-nums">{formatMoney(r.shippingCharges, country)}</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-slate-900 tabular-nums">{formatMoney(r.totalAfterShipping, country)}</td>
+                      <td className="px-4 py-2.5 text-right font-medium text-slate-700 tabular-nums">{formatMoney(r.asp, country)}</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-emerald-700 tabular-nums">{r.contributionRatio.toFixed(2)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+                {monthlyReport.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 bg-slate-100 text-[13px] font-bold text-slate-900">
+                      <td className="px-4 py-2.5">TOTAL</td>
+                      <td className="px-4 py-2.5 text-right text-blue-700 tabular-nums">{monthlyTotals.totalInvoice}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{monthlyTotals.totalQtySold}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(monthlyTotals.totalBeforeShipping, country)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(monthlyTotals.shippingCharges, country)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(monthlyTotals.totalAfterShipping, country)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">
+                        {formatMoney(
+                          monthlyTotals.totalQtySold > 0
+                            ? monthlyTotals.totalBeforeShipping / monthlyTotals.totalQtySold
+                            : 0,
+                          country
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700 tabular-nums">
+                        {monthlyTotals.totalAfterShipping > 0 ? '100.00%' : '0.00%'}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </ReportSection>
+          )}
         </div>
       )}
     </div>
@@ -660,25 +820,29 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ country, orders }) => 
 interface ReportSectionProps {
   title: string;
   subtitle: string;
+  controls?: React.ReactNode;
   onExport: () => void;
   children: React.ReactNode;
 }
 
-const ReportSection: React.FC<ReportSectionProps> = ({ title, subtitle, onExport, children }) => (
+const ReportSection: React.FC<ReportSectionProps> = ({ title, subtitle, controls, onExport, children }) => (
   <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
       <div>
         <h3 className="text-sm font-bold text-slate-900">{title}</h3>
         <p className="text-xs text-slate-500">{subtitle}</p>
       </div>
-      <button
-        type="button"
-        onClick={onExport}
-        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-      >
-        <Download className="h-3.5 w-3.5" />
-        Export CSV
-      </button>
+      <div className="flex flex-wrap items-center gap-2.5">
+        {controls}
+        <button
+          type="button"
+          onClick={onExport}
+          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export CSV
+        </button>
+      </div>
     </div>
     <div className="overflow-x-auto">{children}</div>
   </section>

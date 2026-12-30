@@ -15,6 +15,7 @@ import {
   Receipt,
   RefreshCw,
   Table2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AppPage, Country, Credential, Customer, OrderRow, SessionUser, StockItem, TransferRecord } from './types';
@@ -37,6 +38,7 @@ import { CommercialInvoicePage } from './components/CommercialInvoicePage';
 import { StockPage } from './components/StockPage';
 import { TransferPage } from './components/TransferPage';
 import { ReportsPage } from './components/ReportsPage';
+import { PaymentStatusPage } from './components/PaymentStatusPage';
 import { AppsScriptModal } from './components/AppsScriptModal';
 import { LoginScreen } from './components/LoginScreen';
 import { SplashOverlay, SplashState } from './components/SplashOverlay';
@@ -223,6 +225,7 @@ export default function App() {
           { id: 'transfer' as AppPage, label: 'Transfer', icon: <ArrowLeftRight className="h-4 w-4" />, locked: !session },
         ]
       : []),
+    { id: 'payment_status', label: 'Payment Status', icon: <Wallet className="h-4 w-4" />, locked: !session },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, locked: !session },
   ];
 
@@ -239,7 +242,9 @@ export default function App() {
               ? 'UAE Stock'
               : page === 'transfer'
                 ? 'UAE Transfer'
-                : `${session?.country || ''} Reports`;
+                : page === 'payment_status'
+                  ? `${session?.country || ''} Payment Status`
+                  : `${session?.country || ''} Reports`;
 
   if (!session) {
     return (
@@ -583,6 +588,15 @@ export default function App() {
               transfers={transfers}
               loading={loadingCountryData}
               onTransfersUpdated={setTransfers}
+            />
+          )}
+
+          {page === 'payment_status' && session && (
+            <PaymentStatusPage
+              country={session.country}
+              orders={orders}
+              loading={loadingCountryData}
+              onOrdersUpdated={setOrders}
             />
           )}
 

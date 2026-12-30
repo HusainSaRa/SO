@@ -23,6 +23,11 @@ import {
   saveOrdersBatch,
 } from '../services/sheetService';
 import { CreatableSelect } from './CreatableSelect';
+import {
+  getDefaultPaymentStatus,
+  isPaymentReceived,
+  resolvePaymentStatus,
+} from '../utils/paymentStatus';
 
 interface DataPageProps {
   country: Country;
@@ -558,6 +563,13 @@ export const DataPage: React.FC<DataPageProps> = ({
 
     try {
       if (editingExistingOrder) {
+        const modeChanged =
+          (editingExistingOrder.paymentMode || '').trim().toLowerCase() !==
+          orderHeader.paymentMode.trim().toLowerCase();
+        const nextPaymentStatus = modeChanged
+          ? getDefaultPaymentStatus(orderHeader.paymentMode)
+          : resolvePaymentStatus(editingExistingOrder.paymentStatus, orderHeader.paymentMode);
+
         const updatedRow: OrderRow = {
           id: editingExistingOrder.id,
           sheetCountry: country,
@@ -586,6 +598,7 @@ export const DataPage: React.FC<DataPageProps> = ({
           shippingCharges: Number(orderHeader.shippingCharges) || 0,
           paymentMode: orderHeader.paymentMode,
           deliveryBy: orderHeader.deliveryBy.trim(),
+          paymentStatus: nextPaymentStatus,
         };
         const updatedOrders = await saveOrder(country, updatedRow);
         onOrdersUpdated(updatedOrders);
@@ -642,6 +655,7 @@ export const DataPage: React.FC<DataPageProps> = ({
         shippingCharges: idx === 0 ? Number(orderHeader.shippingCharges) || 0 : 0,
         paymentMode: orderHeader.paymentMode,
         deliveryBy: orderHeader.deliveryBy.trim(),
+        paymentStatus: getDefaultPaymentStatus(orderHeader.paymentMode),
       }));
 
       const updatedOrders = await saveOrdersBatch(country, rowsPayload);
@@ -870,6 +884,7 @@ export const DataPage: React.FC<DataPageProps> = ({
                 <th className="px-3 py-3 text-right whitespace-nowrap">SHIPPING CHARGES</th>
                 <th className="px-3 py-3 whitespace-nowrap">PAYMENT MODE</th>
                 <th className="px-3 py-3 whitespace-nowrap">DELIVERY BY</th>
+                <th className="px-3 py-3 whitespace-nowrap">PAYMENT STATUS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -942,19 +957,19 @@ export const DataPage: React.FC<DataPageProps> = ({
                   </td>
                   <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{draft.source || '—'}</td>
                   <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{draft.customerType || '—'}</td>
-                  <td className="px-3 py-2 text-slate-400" colSpan={4}>—</td>
+                  <td className="px-3 py-2 text-slate-400" colSpan={5}>—</td>
                 </tr>
               )}
 
               {loading ? (
                 <tr>
-                  <td colSpan={26} className="px-4 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={27} className="px-4 py-10 text-center text-sm text-slate-500">
                     Loading {country} orders from sheet...
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={26} className="px-4 py-12 text-center">
+                  <td colSpan={27} className="px-4 py-12 text-center">
                     <p className="text-sm font-medium text-slate-700">
                       {hasActiveFilters
                         ? `No ${country} rows match your filters.`
@@ -1087,6 +1102,17 @@ export const DataPage: React.FC<DataPageProps> = ({
                     </td>
                     <td className="px-3 py-2 text-slate-700 whitespace-nowrap">
                       {row.deliveryBy || '—'}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      {isPaymentReceived(row.paymentStatus, row.paymentMode) ? (
+                        <span className="inline-flex items-center rounded bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
+                          Rcvd
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">
+                          Pending
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -1408,6 +1434,13 @@ export const DataPage: React.FC<DataPageProps> = ({
                         <option value="Payment Link">Payment Link</option>
                         <option value="Tabby">Tabby</option>
                       </select>
+                      <p className="mt-1 text-[11px] font-semibold">
+                        {getDefaultPaymentStatus(orderHeader.paymentMode) === 'Pending' ? (
+                          <span className="text-red-700">Payment Status: Pending (COD)</span>
+                        ) : (
+                          <span className="text-emerald-700">Payment Status: Rcvd</span>
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">
