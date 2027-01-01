@@ -82,8 +82,38 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const noCredsExist = !loadingCreds && credentials.length === 0;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
-      <header className="w-full border-b border-slate-800 bg-slate-900 px-4 sm:px-8 py-4">
+    <div className="relative min-h-screen overflow-hidden bg-slate-900 flex flex-col justify-between">
+      {/* Permanent 3-photo background (Login screen only) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 grid grid-cols-3 gap-[2px] bg-white/30"
+      >
+        <div className="relative h-full w-full overflow-hidden">
+          <img
+            src="/assets/aistudio/HRT-915_e7d47a9c.jpg"
+            alt=""
+            className="h-full w-full object-cover object-[42%_12%]"
+          />
+        </div>
+        <div className="relative h-full w-full overflow-hidden">
+          <img
+            src="/assets/aistudio/VZ-3015_078dbe4e.jpg"
+            alt=""
+            className="h-full w-full object-cover object-[56%_10%]"
+          />
+        </div>
+        <div className="relative h-full w-full overflow-hidden">
+          <img
+            src="/assets/aistudio/SPS-111VME_b0995ee6.jpg"
+            alt=""
+            className="h-full w-full object-cover object-[52%_10%]"
+          />
+        </div>
+        {/* Subtle scrim for crisp card contrast & readable footer */}
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/25 via-slate-950/20 to-slate-950/55" />
+      </div>
+
+      <header className="relative z-10 w-full border-b border-slate-800/80 bg-slate-900/95 backdrop-blur-sm px-4 sm:px-8 py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between">
           <span className="text-xl font-bold tracking-tight text-white">SARA PLAZA</span>
           <button
@@ -97,8 +127,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-md my-auto px-4 py-8">
-        <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
+      <main className="relative z-10 mx-auto w-full max-w-md my-auto px-4 py-8">
+        <div className="rounded-xl border border-white/70 bg-white/95 p-8 shadow-2xl backdrop-blur-md">
           <div className="space-y-1.5">
             {setupMode ? (
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
@@ -237,7 +267,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </main>
 
-      <footer className="mx-auto w-full max-w-5xl text-center text-xs text-slate-400">
+      <footer className="relative z-10 mx-auto w-full max-w-5xl pb-4 pt-2 text-center text-xs font-medium text-white/90 drop-shadow">
         UAE &amp; OMAN Multi-Country Order &amp; Invoice Sheet Ledger
       </footer>
     </div>
